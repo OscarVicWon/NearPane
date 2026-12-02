@@ -1,0 +1,99 @@
+name: Release NearPane
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nearpane-stable-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: github.repository == 'OscarVicWon/NearPane'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Validate release tag, app versions and release notes
+        id: version
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          python3 scripts/nearpane_release.py check "$GITHUB_REF_NAME"
+          printf 'version=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    uses: ./.github/workflows/flutter-build.yml
+    secrets: inherit
+    with:
+      version: ${{ needs.validate.outputs.version }}
+
+  publish:
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: nearpane-windows-x86_64
+          path: installers
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: nearpane-windows-aarch64
+          path: installers
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: nearpane-macos-x86_64
+          path: installers
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: nearpane-macos-aarch64
+          path: installers
+      - name: Verify packages and publish a complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          notes="docs/releases/$tag.md"
+          (
+            cd installers
+            for arch in x86_64 aarch64; do
+              for suffix in .msi .exe -portable.zip .dmg; do
+                test -s "nearpane-$RELEASE_VERSION-$arch$suffix"
+              done
+            done
+            sha256sum nearpane-* > SHA256SUMS.txt
+          )
+          latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [ -n "$latest" ]; then
+            highest=$(printf '%s\n' "$latest" "$tag" | sort -V | tail -n 1)
+            test "$tag" = "$highest" && test "$tag" != "$latest" || {
+              echo "Release $tag must be newer than $latest."
+              exit 1
+            }
+          fi
+          if existing=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
+            test "$existing" = true || { echo "$tag is already published."; exit 1; }
+          else
+            gh release create "$tag" --verify-tag --title "NearPane $tag" --notes-file "$notes" --draft
+          fi
+          gh release upload "$tag" installers/* --clobber
+          gh release view "$tag" --json assets --jq '.assets[] | select(.size > 0) | .name' | sort > uploaded.txt
+          find installers -maxdepth 1 -type f -printf '%f\n' | sort > expected.txt
+          diff -u expected.txt uploaded.txt
+          gh release edit "$tag" --title "NearPane $tag" --notes-file "$notes" --draft=false --latest

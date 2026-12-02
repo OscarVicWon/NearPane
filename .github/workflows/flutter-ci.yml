@@ -1,0 +1,31 @@
+name: NearPane checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Verify version and portable packaging
+        run: |
+          version=$(sed -n 's/^version = "\([0-9.]\+\)"$/\1/p' Cargo.toml | head -n 1)
+          python3 scripts/nearpane_release.py check "v$version"
+          python3 scripts/test_package_portable.py
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: '3.44.1'
+          cache: true
+      - name: Test GitHub release checks
+        working-directory: flutter
+        run: flutter test test/nearpane_release_test.dart

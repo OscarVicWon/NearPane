@@ -1,0 +1,48 @@
+# 邻屏 · NearPane
+
+Windows 和 macOS 的局域网远程桌面。两端运行同一个应用，可以发起连接或接受控制。通过「附近设备」找到同一局域网的电脑，桌面画面和操作在设备之间加密直传。
+
+**Codex & Oscar.W**
+
+## 下载与连接
+
+在 [GitHub Releases](https://github.com/OscarVicWon/NearPane/releases/latest) 选择平台。Windows 提供 MSI 和便携包，macOS 提供 Apple 芯片及 Intel 的 DMG。
+
+1. 两台电脑打开邻屏。被控端在「本机」设置访问密码，在首页开启「远程访问」和「可被发现」。作为被控端的 Mac 需要允许屏幕录制和辅助功能。
+2. 在控制端的「附近设备」选择被控电脑。首次连接时核对设备指纹，输入被控端的访问凭据。
+3. 连接后在浮动工具栏调画质、分辨率和帧率；也可以在「设置 → 连接偏好」设置默认画质。
+
+## 更新
+
+「设置 → 关于」显示当前版本、开源致谢和更新入口。启动时默认检查 [本项目的公开 GitHub Releases](https://github.com/OscarVicWon/NearPane/releases)，也能手动检查。发现新版本时显示发布说明，并可在浏览器下载对应平台或便携包。退出托盘后再更新便携版，保留其 `userdata` 目录。
+
+已有 SubnetDesk 安装的设备，首次使用邻屏需要安装本项目的发布包。邻屏使用独立的应用身份和配置目录。更新检查与远程会话分开，GitHub 不可达时仍可使用局域网控制。
+
+## 开发与发布
+
+```bash
+git clone --recurse-submodules https://github.com/OscarVicWon/NearPane.git
+cd NearPane
+```
+
+桌面构建使用 Rust、Flutter、vcpkg 及 Windows／macOS 原生工具链。锁定版本和本机构建命令可查看 [桌面构建流程](.github/workflows/flutter-build.yml)。
+
+发布示例：
+
+```bash
+python scripts/nearpane_release.py prepare v2.1.1
+# 编写 docs/releases/v2.1.1.md，内容会显示给检查更新的用户
+python scripts/nearpane_release.py check v2.1.1
+git add Cargo.toml Cargo.lock flutter/pubspec.yaml docs/releases/v2.1.1.md
+git commit -m "Release v2.1.1"
+git tag -a v2.1.1 -m "NearPane 2.1.1"
+git push origin main refs/tags/v2.1.1
+```
+
+[发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建并收齐四个架构的安装包和校验值，再发布为 GitHub Release。新版本只需推送代码和版本标签。Windows Authenticode 与 Apple Developer ID 签名需要发布者的证书，可参照构建流程中的可选签名配置。
+
+## 开源致谢
+
+感谢 [SubnetDesk](https://github.com/zibo-chen/SubnetDesk/tree/v2.0.0) 与 [RustDesk](https://github.com/rustdesk/rustdesk) 的维护者。邻屏的初始源码来自 [SubnetDesk 2.0.0 的 b4dfa87](https://github.com/zibo-chen/SubnetDesk/commit/b4dfa874ecb7ac26b9b93fc17faffa3480327604)，沿用其局域网发现、远程控制、屏幕捕获和输入实现。也感谢 [Flutter](https://flutter.dev/)、[libsodium](https://libsodium.org/)、[FFmpeg](https://ffmpeg.org/) 和 [libvpx](https://github.com/webmproject/libvpx) 等依赖项目。
+
+邻屏以 [GNU AGPL v3](LICENCE) 发布，保留对应的上游许可及署名。

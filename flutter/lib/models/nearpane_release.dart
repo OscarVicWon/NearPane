@@ -1,0 +1,103 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+const nearPaneRepository = 'OscarVicWon/NearPane';
+final nearPaneSourcePage = Uri.https('github.com', '/$nearPaneRepository');
+
+final _stableVersion = RegExp(r'^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$');
+
+List<int>? _versionParts(String value) {
+  final match = _stableVersion.firstMatch(value);
+  if (match == null || match.end != value.length) return null;
+  return [for (var i = 1; i <= 3; i++) int.parse(match[i]!)];
+}
+
+bool isNewerNearPaneVersion(String available, String installed) {
+  final next = _versionParts(available);
+  final current = _versionParts(installed);
+  if (next == null || current == null) return false;
+  for (var i = 0; i < current.length; i++) {
+    if (next[i] != current[i]) return next[i] > current[i];
+  }
+  return false;
+}
+
+class NearPaneRelease {
+  const NearPaneRelease({
+    required this.tag,
+    required this.notes,
+    required this.assetNames,
+  });
+
+  final String tag;
+  final String notes;
+  final Set<String> assetNames;
+
+  Uri get page => Uri.https('github.com', '/$nearPaneRepository/releases/tag/$tag');
+
+  Uri? installer({
+    required String architecture,
+    required bool windows,
+    bool portable = false,
+  }) {
+    final version = tag.substring(1);
+    final suffix = windows ? (portable ? '-portable.zip' : '.msi') : '.dmg';
+    final name = 'nearpane-$version-$architecture$suffix';
+    if (!assetNames.contains(name)) return null;
+    return Uri.https(
+      'github.com',
+      '/$nearPaneRepository/releases/download/$tag/$name',
+    );
+  }
+}
+
+/// Queries public release metadata only. Installers are opened by the user in
+/// their browser, which keeps the OS installer and trust prompts in charge.
+Future<NearPaneRelease?> fetchNearPaneRelease(
+  http.Client client,
+  String installedVersion,
+) async {
+  final response = await client.get(
+    Uri.https('api.github.com', '/repos/$nearPaneRepository/releases/latest'),
+    headers: {
+      'Accept': 'application/vnd.github+json',
+      'User-Agent': 'NearPane/$installedVersion',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+  ).timeout(const Duration(seconds: 8));
+  if (response.statusCode == 404) return null;
+  if (response.statusCode != 200) {
+    throw http.ClientException('GitHub returned HTTP ${response.statusCode}');
+  }
+  final data = jsonDecode(utf8.decode(response.bodyBytes));
+  if (data is! Map<String, dynamic> || data['tag_name'] is! String) {
+    throw const FormatException('Invalid GitHub release metadata');
+  }
+  final tag = data['tag_name'] as String;
+  if (data['draft'] == true ||
+      data['prerelease'] == true ||
+      !tag.startsWith('v') ||
+      !isNewerNearPaneVersion(tag, installedVersion)) {
+    return null;
+  }
+
+  final assets = data['assets'];
+  final names = <String>{};
+  if (assets is List) {
+    for (final asset in assets) {
+      if (asset is Map &&
+          asset['name'] is String &&
+          asset['state'] == 'uploaded' &&
+          asset['size'] is int &&
+          (asset['size'] as int) > 0) {
+        names.add(asset['name'] as String);
+      }
+    }
+  }
+  return NearPaneRelease(
+    tag: tag,
+    notes: data['body'] is String ? (data['body'] as String).trim() : '',
+    assetNames: names,
+  );
+}
