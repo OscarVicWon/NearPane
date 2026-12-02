@@ -30,13 +30,13 @@ cd NearPane
 发布示例：
 
 ```bash
-python scripts/nearpane_release.py prepare v2.1.1
-# 编写 docs/releases/v2.1.1.md，内容会显示给检查更新的用户
-python scripts/nearpane_release.py check v2.1.1
-git add Cargo.toml Cargo.lock flutter/pubspec.yaml docs/releases/v2.1.1.md
-git commit -m "Release v2.1.1"
-git tag -a v2.1.1 -m "NearPane 2.1.1"
-git push origin main refs/tags/v2.1.1
+python scripts/nearpane_release.py prepare v2.1.2
+# 编写 docs/releases/v2.1.2.md，内容会显示给检查更新的用户
+python scripts/nearpane_release.py check v2.1.2
+git add Cargo.toml Cargo.lock flutter/pubspec.yaml docs/releases/v2.1.2.md
+git commit -m "Release v2.1.2"
+git tag -a v2.1.2 -m "NearPane 2.1.2"
+git push origin main refs/tags/v2.1.2
 ```
 
 [发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建并收齐四个架构的安装包和校验值，再发布为 GitHub Release。新版本只需推送代码和版本标签。Windows Authenticode 与 Apple Developer ID 签名需要发布者的证书，可参照构建流程中的可选签名配置。
