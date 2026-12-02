@@ -30,6 +30,8 @@ mod lan_protocol;
 mod lan_ui;
 mod host_permissions;
 mod lan_server;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod nearpane_relay;
 #[cfg(all(
     feature = "flutter",
     feature = "software-update",

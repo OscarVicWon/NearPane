@@ -37,8 +37,32 @@ jobs:
     with:
       version: ${{ needs.validate.outputs.version }}
 
+  build-relay:
+    needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Test authenticated relay transport
+        working-directory: relay
+        run: go test -race ./...
+      - name: Package the relay server for each host architecture
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: python3 scripts/build_relay.py "$RELEASE_VERSION" --output relay-packages
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nearpane-relay-server
+          path: relay-packages/*.zip
+          if-no-files-found: error
+
   publish:
-    needs: [validate, build]
+    needs: [validate, build, build-relay]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -62,6 +86,10 @@ jobs:
         with:
           name: nearpane-macos-aarch64
           path: installers
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: nearpane-relay-server
+          path: installers
       - name: Verify packages and publish a complete release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,6 +103,9 @@ jobs:
             for arch in x86_64 aarch64; do
               for suffix in .msi .exe -portable.zip .dmg; do
                 test -s "nearpane-$RELEASE_VERSION-$arch$suffix"
+              done
+              for os in windows macos linux; do
+                test -s "nearpane-relay-$RELEASE_VERSION-$os-$arch.zip"
               done
             done
             sha256sum nearpane-* > SHA256SUMS.txt

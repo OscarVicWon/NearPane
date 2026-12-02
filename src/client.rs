@@ -281,8 +281,18 @@ impl Client {
             );
         }
         debug_assert!(peer == interface.get_id());
-        interface.update_direct(Some(true));
         interface.update_received(false);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(target) = crate::nearpane_relay::target_for_id(peer) {
+            interface.update_direct(Some(false));
+            let mut stream = crate::nearpane_relay::connect(&target).await?;
+            let identity = crate::lan_protocol::client_handshake(&mut stream).await?;
+            if identity.fingerprint != target {
+                bail!("The relayed device fingerprint does not match");
+            }
+            return Ok((stream, identity.device_public_key, peer.to_owned()));
+        }
+        interface.update_direct(Some(true));
 
         let saved = if crate::lan_devices::valid_fingerprint(peer) {
             let id = peer.to_owned();
@@ -1964,7 +1974,11 @@ impl LoginConfigHandler {
         } else {
             self.lan_connected_endpoint.clone()
         };
-        if !self.lan_fingerprint.is_empty() && !self.lan_access_username.is_empty() {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let relayed = crate::nearpane_relay::target_for_id(&self.id).is_some();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let relayed = false;
+        if !relayed && !self.lan_fingerprint.is_empty() && !self.lan_access_username.is_empty() {
             let additions = serde_json::from_str::<serde_json::Value>(&pi.platform_additions)
                 .unwrap_or_default();
             let device_type = crate::device_type::normalize(

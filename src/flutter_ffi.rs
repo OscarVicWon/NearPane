@@ -935,6 +935,13 @@ pub fn main_get_option(key: String) -> String {
     if key == "desktop-runtime" {
         return crate::desktop_runtime::state();
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if key == crate::nearpane_relay::STATUS {
+        if crate::desktop_runtime::is_host() {
+            return crate::nearpane_relay::status();
+        }
+        return crate::ipc::get_config(&key).ok().flatten().unwrap_or_default();
+    }
     get_option(key)
 }
 

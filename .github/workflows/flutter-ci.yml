@@ -28,4 +28,18 @@ jobs:
           cache: true
       - name: Test GitHub release checks
         working-directory: flutter
-        run: flutter test test/nearpane_release_test.dart
+        run: flutter test test/nearpane_release_test.dart test/nearpane_usb_test.dart
+
+  relay-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Test authenticated relay transport
+        working-directory: relay
+        run: go test -race ./...

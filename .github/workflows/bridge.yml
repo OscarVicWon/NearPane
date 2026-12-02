@@ -82,17 +82,20 @@ jobs:
           cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
           pushd flutter && flutter pub get && popd
 
-      - name: Test GitHub release checks
-        run: cd flutter && flutter test test/nearpane_release_test.dart
+      - name: Test update checks and USB device parsing
+        run: cd flutter && flutter test test/nearpane_release_test.dart test/nearpane_usb_test.dart
 
       - name: Run flutter rust bridge
         run: |
           ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
           cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 
-      - name: Analyze the desktop update widget
+      - name: Analyze desktop integration widgets
         working-directory: flutter
-        run: dart analyze --no-fatal-warnings lib/desktop/widgets/nearpane_updates.dart
+        run: |
+          for file in nearpane_updates.dart nearpane_relay_page.dart nearpane_usb_page.dart; do
+            dart analyze --no-fatal-warnings "lib/desktop/widgets/$file"
+          done
 
       - name: Upload Artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

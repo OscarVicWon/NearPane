@@ -843,6 +843,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                     value = Some(hbb_common::lan::device_fingerprint(
                         &Config::get_key_pair().1,
                     ));
+                } else if name == "nearpane-relay-status" {
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    { value = Some(crate::nearpane_relay::status()); }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    { value = None; }
                 } else if name == "hide_cm" {
                     value = if crate::common::is_custom_client() {
                         Some(hbb_common::password_security::hide_cm().to_string())

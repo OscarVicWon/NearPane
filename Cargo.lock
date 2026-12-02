@@ -6807,7 +6807,7 @@ dependencies = [
 
 [[package]]
 name = "rustdesk"
-version = "2.1.1"
+version = "2.2.0"
 dependencies = [
  "android-wakelock",
  "android_logger",
@@ -6903,6 +6903,7 @@ dependencies = [
  "terminfo",
  "termios 0.3.3",
  "tiny-skia",
+ "tokio-rustls",
  "tower-http",
  "ttf-parser",
  "url",

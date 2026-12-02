@@ -77,6 +77,8 @@ impl LanServer {
     pub async fn start() {
         let server = new_server();
         start_auxiliary_services_once();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        tokio::spawn(crate::nearpane_relay::supervise(server.clone()));
         loop {
             let generation = RESTART_GENERATION.load(Ordering::SeqCst);
             let signature = listener_signature();
@@ -180,7 +182,7 @@ fn desktop_stopping() -> bool {
     false
 }
 
-fn service_ready() -> bool {
+pub(crate) fn service_ready() -> bool {
     !desktop_stopping() && Config::lan_credentials_configured()
         && crate::host_permissions::ready()
         && !option2bool("stop-service", &Config::get_option("stop-service"))

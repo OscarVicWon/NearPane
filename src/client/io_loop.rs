@@ -233,8 +233,12 @@ impl<T: InvokeUiSession> Remote<T> {
                     .unwrap()
                     .set_connected();
                 let is_secured = peer.is_secured();
-                self.handler.set_connection_type(is_secured, true, "TCP"); // flutter -> connection_ready
-                self.handler.update_direct(Some(true));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                let direct = crate::nearpane_relay::target_for_id(&self.handler.get_id()).is_none();
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                let direct = true;
+                self.handler.set_connection_type(is_secured, direct, "TCP"); // flutter -> connection_ready
+                self.handler.update_direct(Some(direct));
                 if conn_type == ConnType::DEFAULT_CONN || conn_type == ConnType::VIEW_CAMERA {
                     self.handler.set_fingerprint(fingerprint);
                 }

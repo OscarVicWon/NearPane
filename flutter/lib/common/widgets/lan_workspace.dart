@@ -14,6 +14,8 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'dart:convert';
 import '../../desktop/host_access_state.dart';
 import '../../desktop/widgets/host_access_controls.dart';
+import '../../desktop/widgets/nearpane_relay_page.dart';
+import '../../desktop/widgets/nearpane_usb_page.dart';
 
 import 'peer_card.dart';
 import 'device_art.dart';
@@ -593,6 +595,8 @@ class _LanWorkspaceState extends State<LanWorkspace> {
                       : switch (_navigation) {
                           1 => _deviceBrowser(),
                           2 => _local(),
+                          3 => const NearPaneRelayPage(),
+                          4 => const NearPaneUsbPage(),
                           _ => _home(),
                         },
                 ),
@@ -654,10 +658,15 @@ class _LanWorkspaceState extends State<LanWorkspace> {
   );
 
   Widget _nav() {
+    final advanced = !widget.mobile && (isWindows || isMacOS);
     final labels = [
       t('首页', 'Home'),
       t('设备列表', 'Devices'),
       t('本机', 'This device'),
+      if (advanced) ...[
+        t('内网穿透', 'Relay'),
+        t('高级 USB', 'USB'),
+      ],
     ];
     final icons = [
       Icons.home_outlined,
@@ -697,8 +706,8 @@ class _LanWorkspaceState extends State<LanWorkspace> {
         ),
       );
     }
-    final items = List<Widget>.generate(3, (index) {
-      if (widget.incomingOnly && index != 2) return const SizedBox.shrink();
+    final items = List<Widget>.generate(labels.length, (index) {
+      if (widget.incomingOnly && index != 2 && index != 3) return const SizedBox.shrink();
       final selected = index == _navigation;
       final child = Semantics(
         selected: selected,

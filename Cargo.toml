@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk"
-version = "2.1.1"
+version = "2.2.0"
 authors = ["Codex & Oscar.W", "SubnetDesk contributors", "RustDesk contributors"]
 edition = "2021"
 build= "build.rs"
@@ -104,6 +104,7 @@ qrcode-generator = "4.1"
 axum = { version = "0.7.9", features = ["ws"] }
 axum-server = { version = "0.7.1", default-features = false, features = ["tls-rustls-no-provider"] }
 rustls = { version = "0.23.28", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 rcgen = "0.13.2"
 x509-parser = "0.16"
 tower-http = { version = "0.6.6", features = ["compression-br", "compression-gzip"] }
