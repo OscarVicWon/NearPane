@@ -10,7 +10,7 @@ use hbb_common::{
     tcp::FramedStream,
     tokio::{
         self,
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::{copy_bidirectional, duplex, AsyncReadExt, AsyncWriteExt},
         net::TcpStream,
         task::JoinSet,
         time::{sleep, timeout},
@@ -213,13 +213,22 @@ async fn serve(server: crate::server::ServerPtr, config: RelayConfig) {
             log::info!("Relay connection rejected by configured allowed networks");
             continue;
         }
-        let Ok(stream) = framed(stream) else {
+        let Ok(local_addr) = stream.get_ref().0.local_addr() else {
             continue;
         };
+        // Dropping the relay transport on revocation lets the desktop session
+        // observe EOF and complete its normal cleanup.
+        let (mut transport, desktop) = duplex(64 * 1024);
+        let desktop = Stream::from_framed(FramedStream::from(desktop, local_addr));
         let server = server.clone();
-        sessions.spawn(async move {
-            if let Err(err) = crate::server::create_lan_connection(server, stream, peer, false).await {
+        tokio::spawn(async move {
+            if let Err(err) = crate::server::create_lan_connection(server, desktop, peer, false).await {
                 log::debug!("Relayed desktop session ended: {err}");
+            }
+        });
+        sessions.spawn(async move {
+            if let Err(err) = copy_bidirectional(&mut stream, &mut transport).await {
+                log::debug!("Relayed transport closed: {err}");
             }
         });
     }
