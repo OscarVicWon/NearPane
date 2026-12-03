@@ -21,6 +21,10 @@ jobs:
           version=$(sed -n 's/^version = "\([0-9.]\+\)"$/\1/p' Cargo.toml | head -n 1)
           python3 scripts/nearpane_release.py check "v$version"
           python3 scripts/test_package_portable.py
+      - name: Test Mac inbox folder creation on Unix
+        run: |
+          rustc --edition=2021 --test src/platform/macos/file_inbox.rs -o "$RUNNER_TEMP/nearpane-inbox-tests"
+          "$RUNNER_TEMP/nearpane-inbox-tests"
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           channel: stable

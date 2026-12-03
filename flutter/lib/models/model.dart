@@ -1319,7 +1319,9 @@ class FfiModel with ChangeNotifier {
     final connType = parent.target?.connType;
     // Display updates can arrive while the rest of this async login handler
     // awaits options. Install the recovery capability before yielding.
-    if (connType == ConnType.defaultConn || connType == ConnType.viewCamera) {
+    if (connType == ConnType.defaultConn ||
+        connType == ConnType.viewCamera ||
+        connType == ConnType.fileTransfer) {
       _pi.platformAdditions = {};
       final platformAdditions = evt['platform_additions'];
       if (platformAdditions != null && platformAdditions != '') {

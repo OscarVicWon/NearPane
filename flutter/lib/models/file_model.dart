@@ -379,6 +379,13 @@ class FileController {
 
   String get homePath => options.value.home;
   void set homePath(String path) => options.value.home = path;
+  bool get _peerOffersMacFileInbox {
+    final peer = rootState.target?.ffiModel.pi;
+    return peer?.platform == kPeerPlatformMacOS &&
+        peer?.platformAdditions[kPlatformAdditionsMacFileInbox] == true;
+  }
+
+  bool get usesMacFileInbox => !isLocal && _peerOffersMacFileInbox;
   OverlayDialogManager? get dialogManager => rootState.target?.dialogManager;
 
   String get shortPath {
@@ -401,8 +408,13 @@ class FileController {
   }
 
   Future<void> onReady() async {
+    final useInbox = usesMacFileInbox;
     if (isLocal) {
       options.value.home = await bind.mainGetHomeDir();
+    } else if (useInbox) {
+      options.value.home = '';
+      directory.value = FileDirectory();
+      history.clear();
     }
     options.value.showHidden = (await bind.sessionGetPeerOption(
             sessionId: sessionId,
@@ -414,9 +426,14 @@ class FileController {
 
     await Future.delayed(Duration(milliseconds: 100));
 
-    final savedDir = (await bind.sessionGetPeerOption(
-        sessionId: sessionId, name: isLocal ? "local_dir" : "remote_dir"));
+    final savedDir = useInbox
+        ? ''
+        : await bind.sessionGetPeerOption(
+            sessionId: sessionId,
+            name: isLocal ? "local_dir" : "remote_dir",
+          );
     Future<bool> tryOpenReadyDirs() async {
+      if (useInbox) return _openDirectoryPath('', isBack: true);
       final dirs = <String>{
         if (directory.value.path.isNotEmpty) directory.value.path,
         if (savedDir.isNotEmpty) savedDir,
@@ -601,6 +618,10 @@ class FileController {
     final isRemoteToLocal = !isLocal;
 
     final toPath = otherSideData.directory.path;
+    if (isLocal && _peerOffersMacFileInbox && toPath.isEmpty) {
+      showToast(translate('Waiting'));
+      return;
+    }
     final isWindows = otherSideData.options.isWindows;
     final showHidden = otherSideData.options.showHidden;
     final transferJobs = <(Entry, int)>[];

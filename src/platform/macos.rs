@@ -35,6 +35,9 @@ use std::{
     sync::Mutex,
 };
 
+mod file_inbox;
+pub(crate) use file_inbox::create_file_inbox;
+
 // macOS boolean_t is defined as `int` in <mach/boolean.h>
 type BooleanT = hbb_common::libc::c_int;
 
@@ -655,6 +658,10 @@ pub fn is_locked() -> bool {
 
 pub fn is_root() -> bool {
     crate::username() == "root"
+}
+
+pub(crate) fn use_file_inbox() -> bool {
+    unsafe { hbb_common::libc::geteuid() != 0 }
 }
 
 pub fn run_as_user(arg: Vec<&str>) -> ResultType<Option<std::process::Child>> {

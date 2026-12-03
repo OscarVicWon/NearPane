@@ -1431,14 +1431,22 @@ async fn read_empty_dirs(dir: &str, include_hidden: bool, tx: &UnboundedSender<D
 
 #[cfg(not(any(target_os = "ios")))]
 async fn read_dir(dir: &str, include_hidden: bool, tx: &UnboundedSender<Data>) {
-    let path = {
-        if dir.is_empty() {
-            Config::get_home()
+    let dir = dir.to_owned();
+    let result = spawn_blocking(move || {
+        let path = if dir.is_empty() {
+            let home = Config::get_home();
+            #[cfg(target_os = "macos")]
+            if crate::platform::macos::use_file_inbox() {
+                let path = crate::platform::macos::create_file_inbox(&home)?;
+                return fs::read_dir(&path, include_hidden);
+            }
+            home
         } else {
-            fs::get_path(dir)
-        }
-    };
-    let result = spawn_blocking(move || fs::read_dir(&path, include_hidden)).await;
+            fs::get_path(&dir)
+        };
+        fs::read_dir(&path, include_hidden)
+    })
+    .await;
     let msg_out = match result {
         Ok(Ok(fd)) => {
             let mut msg_out = Message::new();

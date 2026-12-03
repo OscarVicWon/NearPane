@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:extended_text/extended_text.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
+import 'package:flutter_hbb/common/widgets/subnet_ui.dart';
 import 'package:flutter_hbb/desktop/widgets/dragable_divider.dart';
 import 'package:percent_indicator/percent_indicator.dart';
 import 'package:desktop_drop/desktop_drop.dart';
@@ -735,7 +736,9 @@ class _FileManagerViewState extends State<FileManagerView> {
                       isLocal ? MainAxisAlignment.start : MainAxisAlignment.end,
                   children: [
                     MenuButton(
-                      tooltip: translate('Home'),
+                      tooltip: controller.usesMacFileInbox
+                          ? subnetText(context, '收件箱', 'Inbox')
+                          : translate('Home'),
                       padding: EdgeInsets.only(
                         right: 3,
                       ),

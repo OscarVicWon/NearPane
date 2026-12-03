@@ -1301,6 +1301,14 @@ impl Connection {
         }
         let mut platform_additions = serde_json::Map::new();
         platform_additions.insert("device_type".into(), json!(crate::device_type::local()));
+        #[cfg(target_os = "macos")]
+        let use_file_inbox =
+            self.file_transfer.is_some() && crate::platform::macos::use_file_inbox();
+        #[cfg(not(target_os = "macos"))]
+        let use_file_inbox = false;
+        if use_file_inbox {
+            platform_additions.insert("macos_file_inbox".into(), json!(true));
+        }
         #[cfg(target_os = "linux")]
         {
             if crate::platform::current_is_wayland() {
@@ -1523,7 +1531,10 @@ impl Connection {
         self.update_scoped_login_options().await;
         if let Some((dir, show_hidden)) = self.file_transfer.clone() {
             self.keyboard = false;
-            let dir = if !dir.is_empty() && std::path::Path::new(&dir).is_dir() {
+            // The remembered directory may be protected by macOS and requesting
+            // it here would prompt before the user navigates to it.
+            let dir = if !use_file_inbox && !dir.is_empty() && std::path::Path::new(&dir).is_dir()
+            {
                 &dir
             } else {
                 ""
