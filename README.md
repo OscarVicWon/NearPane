@@ -46,7 +46,7 @@ git tag -a v2.1.2 -m "NearPane 2.1.2"
 git push origin main refs/tags/v2.1.2
 ```
 
-[发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建并收齐四个架构的安装包和校验值，再发布为 GitHub Release。可配置同一 Apple 团队的 [Developer ID 签名与公证](docs/macos-signing.md)，让 macOS 在常规更新中识别应用身份。
+[发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建 Windows 安装包和中转服务器，再发布为 GitHub Release。Mac 客户端安装包通过同一 Apple 团队的 [Developer ID 签名与公证](docs/macos-signing.md) 后一起发布，让 macOS 在常规更新中识别应用身份。
 
 ## 开源致谢
 

@@ -86,6 +86,59 @@ void main() {
     expect(await fetchNearPaneRelease(draft, '2.1.0'), isNull);
   });
 
+  test('Mac update looks past Windows releases and requires verified signing',
+      () async {
+    Map<String, Object> release(String version, List<String> assets) => {
+          'tag_name': 'v$version',
+          'assets': [
+            for (final name in assets)
+              {'name': name, 'state': 'uploaded', 'size': 42},
+          ],
+        };
+    const verification = 'nearpane-macos-team-ABCD123456.txt';
+    final requestedPages = <String?>[];
+    final client = MockClient((request) async {
+      expect(request.url.path, '/repos/OscarVicWon/NearPane/releases');
+      final page = request.url.queryParameters['page'];
+      requestedPages.add(page);
+      if (page == '1') {
+        return http.Response(
+          jsonEncode([
+            release('2.5.0', ['nearpane-2.5.0-x86_64.msi']),
+            release('2.4.0', ['nearpane-2.4.0-aarch64.dmg']),
+            release('2.3.0', ['nearpane-2.3.0-x86_64.dmg', verification]),
+          ]),
+          200,
+          headers: {
+            'link': '<https://api.github.com/fake-ignored>; rel="next"',
+          },
+        );
+      }
+      expect(page, '2');
+      return http.Response(
+        jsonEncode([
+          release('2.2.2', ['nearpane-2.2.2-aarch64.dmg', verification]),
+        ]),
+        200,
+      );
+    });
+    addTearDown(client.close);
+    final result = await fetchNearPaneRelease(
+      client,
+      '2.2.1',
+      macArchitecture: 'aarch64',
+    );
+    expect(result?.tag, 'v2.2.2');
+    expect(requestedPages, ['1', '2']);
+
+    final upToDate = await fetchNearPaneRelease(
+      client,
+      '2.2.2',
+      macArchitecture: 'aarch64',
+    );
+    expect(upToDate, isNull);
+  });
+
   test('network and API errors remain distinguishable from no update', () async {
     final client = MockClient((_) async => http.Response('', 429));
     addTearDown(client.close);

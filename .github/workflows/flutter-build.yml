@@ -6,6 +6,9 @@ on:
       version:
         type: string
         required: true
+      macos-team:
+        type: string
+        default: ''
       upload-artifact:
         type: boolean
         default: true
@@ -23,7 +26,6 @@ env:
   VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
   VERSION: "${{ inputs.version }}"
   UPLOAD_ARTIFACT: "${{ inputs.upload-artifact }}"
-  MACOS_P12_BASE64: "${{ secrets.MACOS_P12_BASE64 }}"
   SIGN_BASE_URL: "${{ secrets.SIGN_BASE_URL }}-2"
 
 jobs:
@@ -298,6 +300,7 @@ jobs:
             ./SignOutput/nearpane-*.exe
 
   build-for-macOS:
+    if: inputs.macos-team != ''
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -334,7 +337,7 @@ jobs:
           submodules: recursive
 
       - name: Import the codesign cert
-        if: env.MACOS_P12_BASE64 != ''
+        if: inputs.upload-artifact
         uses: apple-actions/import-codesign-certs@253ddeeac23f2bdad1646faac5c8c2832e800071 # v1
         with:
           p12-file-base64: ${{ secrets.MACOS_P12_BASE64 }}
@@ -342,13 +345,13 @@ jobs:
           keychain: rustdesk
 
       - name: Check sign and import sign key
-        if: env.MACOS_P12_BASE64 != ''
+        if: inputs.upload-artifact
         run: |
           security default-keychain -s rustdesk.keychain
           security find-identity -v
 
       - name: Import notarize key
-        if: env.MACOS_P12_BASE64 != ''
+        if: inputs.upload-artifact
         uses: timheuer/base64-to-file@adaa40c0c581f276132199d4cf60afa07ce60eac # v1.2
         with:
           # https://gregoryszorc.com/docs/apple-codesign/stable/apple_codesign_rcodesign.html#notarizing-and-stapling
@@ -357,7 +360,7 @@ jobs:
           encodedString: ${{ secrets.MACOS_NOTARIZE_JSON }}
 
       - name: Install rcodesign tool
-        if: env.MACOS_P12_BASE64 != ''
+        if: inputs.upload-artifact
         shell: bash
         run: |
           pushd /tmp
@@ -462,11 +465,11 @@ jobs:
           ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
 
       - name: Sign and verify the macOS app identity
-        if: env.MACOS_P12_BASE64 != '' && env.UPLOAD_ARTIFACT == 'true'
+        if: inputs.upload-artifact
         env:
           MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
-          NEARPANE_MACOS_TEAM_ID: ${{ vars.NEARPANE_MACOS_TEAM_ID }}
+          NEARPANE_MACOS_TEAM_ID: ${{ inputs.macos-team }}
         shell: bash
         run: |
           app=./flutter/build/macos/Build/Products/Release/NearPane.app
@@ -502,7 +505,7 @@ jobs:
             ./flutter/build/macos/Build/Products/Release/NearPane.app
 
       - name: Sign and notarize the macOS disk image
-        if: env.MACOS_P12_BASE64 != '' && env.UPLOAD_ARTIFACT == 'true'
+        if: inputs.upload-artifact
         env:
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
           PACKAGE_ARCH: ${{ matrix.job.arch }}

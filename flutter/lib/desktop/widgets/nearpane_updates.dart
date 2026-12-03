@@ -13,11 +13,23 @@ Future<NearPaneRelease?>? _inFlightCheck;
 bool _startupCheckStarted = false;
 bool _releaseDialogOpen = false;
 
+String? get _updateArchitecture => switch (Abi.current()) {
+      Abi.windowsArm64 || Abi.macosArm64 => 'aarch64',
+      Abi.windowsX64 || Abi.macosX64 => 'x86_64',
+      _ => null,
+    };
+
 Future<NearPaneRelease?> _checkForRelease() {
+  final macArchitecture = isMacOS ? _updateArchitecture : null;
+  if (isMacOS && macArchitecture == null) return Future.value(null);
   return _inFlightCheck ??= (() async {
     final client = http.Client();
     try {
-      return await fetchNearPaneRelease(client, await bind.mainGetVersion());
+      return await fetchNearPaneRelease(
+        client,
+        await bind.mainGetVersion(),
+        macArchitecture: macArchitecture,
+      );
     } finally {
       client.close();
       _inFlightCheck = null;
@@ -44,11 +56,7 @@ Future<void> checkNearPaneUpdatesOnStartup(BuildContext context) async {
 
 Future<void> _showRelease(BuildContext context, NearPaneRelease release) async {
   if (_releaseDialogOpen) return;
-  final architecture = switch (Abi.current()) {
-    Abi.windowsArm64 || Abi.macosArm64 => 'aarch64',
-    Abi.windowsX64 || Abi.macosX64 => 'x86_64',
-    _ => null,
-  };
+  final architecture = _updateArchitecture;
   final installer = architecture == null
       ? null
       : release.installer(

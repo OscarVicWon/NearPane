@@ -6,6 +6,7 @@ const nearPaneRepository = 'OscarVicWon/NearPane';
 final nearPaneSourcePage = Uri.https('github.com', '/$nearPaneRepository');
 
 final _stableVersion = RegExp(r'^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$');
+final _macSigningAsset = RegExp(r'^nearpane-macos-team-[A-Z0-9]{10}\.txt$');
 
 List<int>? _versionParts(String value) {
   final match = _stableVersion.firstMatch(value);
@@ -56,21 +57,64 @@ class NearPaneRelease {
 /// their browser, which keeps the OS installer and trust prompts in charge.
 Future<NearPaneRelease?> fetchNearPaneRelease(
   http.Client client,
-  String installedVersion,
-) async {
-  final response = await client.get(
-    Uri.https('api.github.com', '/repos/$nearPaneRepository/releases/latest'),
-    headers: {
+  String installedVersion, {
+  String? macArchitecture,
+}) async {
+  const releasesPath = '/repos/$nearPaneRepository/releases';
+  Future<http.Response> fetch(Uri url) async {
+    final response = await client.get(url, headers: {
       'Accept': 'application/vnd.github+json',
       'User-Agent': 'NearPane/$installedVersion',
       'X-GitHub-Api-Version': '2022-11-28',
-    },
-  ).timeout(const Duration(seconds: 8));
-  if (response.statusCode == 404) return null;
-  if (response.statusCode != 200) {
-    throw http.ClientException('GitHub returned HTTP ${response.statusCode}');
+    }).timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200 && response.statusCode != 404) {
+      throw http.ClientException('GitHub returned HTTP ${response.statusCode}');
+    }
+    return response;
   }
-  final data = jsonDecode(utf8.decode(response.bodyBytes));
+
+  if (macArchitecture == null) {
+    final response = await fetch(
+      Uri.https('api.github.com', '$releasesPath/latest'),
+    );
+    if (response.statusCode == 404) return null;
+    final release = _parseRelease(jsonDecode(utf8.decode(response.bodyBytes)));
+    return release != null &&
+            isNewerNearPaneVersion(release.tag, installedVersion)
+        ? release
+        : null;
+  }
+
+  for (var page = 1; ; page++) {
+    final response = await fetch(Uri.https('api.github.com', releasesPath, {
+      'per_page': '100',
+      'page': '$page',
+    }));
+    if (response.statusCode == 404) return null;
+    final data = jsonDecode(utf8.decode(response.bodyBytes));
+    if (data is! List) throw const FormatException('Invalid GitHub release list');
+
+    NearPaneRelease? candidate;
+    for (final item in data) {
+      final release = _parseRelease(item);
+      if (release == null ||
+          !isNewerNearPaneVersion(
+            release.tag,
+            candidate?.tag ?? installedVersion,
+          ) ||
+          !release.assetNames.any(_macSigningAsset.hasMatch) ||
+          release.installer(architecture: macArchitecture, windows: false) ==
+              null) {
+        continue;
+      }
+      candidate = release;
+    }
+    if (candidate != null) return candidate;
+    if (response.headers['link']?.contains('rel="next"') != true) return null;
+  }
+}
+
+NearPaneRelease? _parseRelease(Object? data) {
   if (data is! Map<String, dynamic> || data['tag_name'] is! String) {
     throw const FormatException('Invalid GitHub release metadata');
   }
@@ -78,7 +122,7 @@ Future<NearPaneRelease?> fetchNearPaneRelease(
   if (data['draft'] == true ||
       data['prerelease'] == true ||
       !tag.startsWith('v') ||
-      !isNewerNearPaneVersion(tag, installedVersion)) {
+      _versionParts(tag) == null) {
     return null;
   }
 

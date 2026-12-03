@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
+      macos_team: ${{ steps.macos.outputs.team }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -30,19 +31,23 @@ jobs:
           python3 scripts/nearpane_release.py check "$GITHUB_REF_NAME"
           printf 'version=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - name: Check stable macOS signing configuration
+        id: macos
         env:
+          GH_TOKEN: ${{ github.token }}
           MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
           MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
           MACOS_NOTARIZE_JSON: ${{ secrets.MACOS_NOTARIZE_JSON }}
           NEARPANE_MACOS_TEAM_ID: ${{ vars.NEARPANE_MACOS_TEAM_ID }}
         run: |
-          if [[ -z "$MACOS_P12_BASE64$MACOS_P12_PASSWORD$MACOS_CODESIGN_IDENTITY$MACOS_NOTARIZE_JSON$NEARPANE_MACOS_TEAM_ID" ]]; then
-            echo '::notice::macOS will use ad hoc signing. See docs/macos-signing.md for permission behavior.'
+          set -euo pipefail
+          if [[ -z "${MACOS_P12_BASE64:-}${MACOS_P12_PASSWORD:-}${MACOS_CODESIGN_IDENTITY:-}${MACOS_NOTARIZE_JSON:-}${NEARPANE_MACOS_TEAM_ID:-}" ]]; then
+            echo '::notice::This release will contain Windows and relay packages. macOS release signing is not configured.'
+            printf 'team=\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           for name in MACOS_P12_BASE64 MACOS_P12_PASSWORD MACOS_CODESIGN_IDENTITY MACOS_NOTARIZE_JSON NEARPANE_MACOS_TEAM_ID; do
-            if [[ -z "${!name}" ]]; then
+            if [[ -z "${!name:-}" ]]; then
               echo "::error::Missing $name. See docs/macos-signing.md."
               missing=1
             fi
@@ -52,6 +57,16 @@ jobs:
             echo '::error::NEARPANE_MACOS_TEAM_ID must be a 10-character Apple Team ID.'
             exit 1
           fi
+          expected="nearpane-macos-team-$NEARPANE_MACOS_TEAM_ID.txt"
+          history=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '.[] | select(.draft == false and .prerelease == false) | .assets[] | select(.state == "uploaded" and .size > 0) | .name | select(test("^nearpane-macos-team-[A-Z0-9]{10}\\.txt$"))')
+          while IFS= read -r prior; do
+            if [[ -n "$prior" && "$prior" != "$expected" ]]; then
+              echo "::error::The configured Apple team differs from an earlier macOS release ($prior)."
+              exit 1
+            fi
+          done <<< "$history"
+          printf 'team=%s\n' "$NEARPANE_MACOS_TEAM_ID" >> "$GITHUB_OUTPUT"
 
   build:
     needs: validate
@@ -59,6 +74,7 @@ jobs:
     secrets: inherit
     with:
       version: ${{ needs.validate.outputs.version }}
+      macos-team: ${{ needs.validate.outputs.macos_team }}
 
   build-relay:
     needs: validate
@@ -102,10 +118,12 @@ jobs:
           name: nearpane-windows-aarch64
           path: installers
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.validate.outputs.macos_team != ''
         with:
           name: nearpane-macos-x86_64
           path: installers
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.validate.outputs.macos_team != ''
         with:
           name: nearpane-macos-aarch64
           path: installers
@@ -117,20 +135,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          MACOS_TEAM: ${{ needs.validate.outputs.macos_team }}
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          notes="docs/releases/$tag.md"
+          notes="$RUNNER_TEMP/nearpane-release-notes.md"
+          cp "docs/releases/$tag.md" "$notes"
+          if [[ -z "$MACOS_TEAM" ]]; then
+            printf '\n\n此版本提供 Windows 和中转服务器更新。Mac 可继续使用已安装的版本。\n\nThis release updates Windows and the relay server. Mac users can keep using their installed version.\n' >> "$notes"
+          fi
           (
             cd installers
             for arch in x86_64 aarch64; do
-              for suffix in .msi .exe -portable.zip .dmg; do
+              for suffix in .msi .exe -portable.zip; do
                 test -s "nearpane-$RELEASE_VERSION-$arch$suffix"
               done
+              if [[ -n "$MACOS_TEAM" ]]; then
+                test -s "nearpane-$RELEASE_VERSION-$arch.dmg"
+              fi
               for os in windows macos linux; do
                 test -s "nearpane-relay-$RELEASE_VERSION-$os-$arch.zip"
               done
             done
+            if [[ -n "$MACOS_TEAM" ]]; then
+              printf '%s\n' "$MACOS_TEAM" > "nearpane-macos-team-$MACOS_TEAM.txt"
+            else
+              test -z "$(find . -maxdepth 1 -name '*.dmg' -print -quit)"
+            fi
             sha256sum nearpane-* > SHA256SUMS.txt
           )
           latest=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
