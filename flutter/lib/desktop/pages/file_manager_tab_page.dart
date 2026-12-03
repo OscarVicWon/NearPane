@@ -84,7 +84,7 @@ class _FileManagerTabPageState extends State<FileManagerTabPage> {
         if (existing != null && existing.page is FileManagerPage) {
           (existing.page as FileManagerPage).queueQuickSend(_quickSendPaths(args));
           tabController.add(existing);
-          return;
+          return null;
         }
         tabController.add(TabInfo(
             key: id,

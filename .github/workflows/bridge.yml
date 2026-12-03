@@ -90,11 +90,16 @@ jobs:
           ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
           cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 
-      - name: Analyze desktop integration widgets
+      - name: Analyze desktop integration code
         working-directory: flutter
         run: |
-          for file in nearpane_updates.dart nearpane_relay_page.dart nearpane_usb_page.dart; do
-            dart analyze --no-fatal-warnings "lib/desktop/widgets/$file"
+          for file in \
+            lib/desktop/widgets/nearpane_updates.dart \
+            lib/desktop/widgets/nearpane_relay_page.dart \
+            lib/desktop/widgets/nearpane_usb_page.dart \
+            lib/desktop/widgets/nearpane_connection_check.dart \
+            lib/desktop/pages/file_manager_tab_page.dart; do
+            dart analyze --no-fatal-warnings "$file"
           done
 
       - name: Upload Artifact
