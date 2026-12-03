@@ -506,7 +506,7 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
           arch="$PACKAGE_ARCH"
           if [ "$arch" = aarch64 ]; then arch=arm64; fi
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/$executable"
+          lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
           create_dmg="$(readlink -f "$(command -v create-dmg)")"
           sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$create_dmg"
           create-dmg --icon "NearPane.app" 200 190 --hide-extension "NearPane.app" \
