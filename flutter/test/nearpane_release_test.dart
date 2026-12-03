@@ -86,7 +86,7 @@ void main() {
     expect(await fetchNearPaneRelease(draft, '2.1.0'), isNull);
   });
 
-  test('Mac update looks past Windows releases and requires verified signing',
+  test('Mac update requires a matching DMG and accepts ad hoc releases',
       () async {
     Map<String, Object> release(String version, List<String> assets) => {
           'tag_name': 'v$version',
@@ -105,7 +105,7 @@ void main() {
         return http.Response(
           jsonEncode([
             release('2.5.0', ['nearpane-2.5.0-x86_64.msi']),
-            release('2.4.0', ['nearpane-2.4.0-aarch64.dmg']),
+            release('2.4.0', ['nearpane-relay-2.4.0-macos-aarch64.zip']),
             release('2.3.0', ['nearpane-2.3.0-x86_64.dmg', verification]),
           ]),
           200,
@@ -117,7 +117,8 @@ void main() {
       expect(page, '2');
       return http.Response(
         jsonEncode([
-          release('2.2.2', ['nearpane-2.2.2-aarch64.dmg', verification]),
+          release('2.2.2', ['nearpane-2.2.2-aarch64.dmg']),
+          release('2.2.1', ['nearpane-2.2.1-aarch64.dmg', verification]),
         ]),
         200,
       );
@@ -129,6 +130,10 @@ void main() {
       macArchitecture: 'aarch64',
     );
     expect(result?.tag, 'v2.2.2');
+    expect(
+      result?.installer(architecture: 'aarch64', windows: false)?.pathSegments.last,
+      'nearpane-2.2.2-aarch64.dmg',
+    );
     expect(requestedPages, ['1', '2']);
 
     final upToDate = await fetchNearPaneRelease(

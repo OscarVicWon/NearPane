@@ -6,7 +6,6 @@ const nearPaneRepository = 'OscarVicWon/NearPane';
 final nearPaneSourcePage = Uri.https('github.com', '/$nearPaneRepository');
 
 final _stableVersion = RegExp(r'^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$');
-final _macSigningAsset = RegExp(r'^nearpane-macos-team-[A-Z0-9]{10}\.txt$');
 
 List<int>? _versionParts(String value) {
   final match = _stableVersion.firstMatch(value);
@@ -102,7 +101,6 @@ Future<NearPaneRelease?> fetchNearPaneRelease(
             release.tag,
             candidate?.tag ?? installedVersion,
           ) ||
-          !release.assetNames.any(_macSigningAsset.hasMatch) ||
           release.installer(architecture: macArchitecture, windows: false) ==
               null) {
         continue;

@@ -29,7 +29,7 @@ Windows 和 macOS 可以在「设置 → 外观与交互 → 应用启动」打�
 
 「设置 → 关于」显示当前版本、开源致谢和更新入口。启动时默认检查 [本项目的公开 GitHub Releases](https://github.com/OscarVicWon/NearPane/releases)，也能手动检查。发现新版本时显示发布说明，并可在浏览器下载对应平台或便携包。退出托盘后再更新便携版，保留其 `userdata` 目录。
 
-Mac 更新时，请先从菜单栏退出邻屏，再把新版本拖到「应用程序」替换原来的邻屏。如果系统设置里已授权、应用里仍提示授权，请看 [macOS 权限恢复步骤](docs/macos-signing.md#恢复已安装版本的权限)。
+Mac 更新时，请先退出邻屏，将旧的 `NearPane.app` 从「应用程序」移到废纸篓，再安装新版本。临时签名的版本可能需要重新授予屏幕录制和辅助功能权限。操作时可保留设置和收件箱。[macOS 安装与权限恢复步骤](docs/macos-signing.md#恢复已安装版本的权限)
 
 已有 SubnetDesk 安装的设备，首次使用邻屏需要安装本项目的发布包。邻屏使用独立的应用身份和配置目录。更新检查与远程会话分开，GitHub 不可达时仍可使用局域网控制。
 
@@ -54,7 +54,7 @@ git tag -a v2.1.2 -m "NearPane 2.1.2"
 git push origin main refs/tags/v2.1.2
 ```
 
-[发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建 Windows 安装包和中转服务器，再发布为 GitHub Release。Mac 客户端安装包通过同一 Apple 团队的 [Developer ID 签名与公证](docs/macos-signing.md) 后一起发布，让 macOS 在常规更新中识别应用身份。
+发布工作流校验版本后，将 Windows 安装包、两种 Mac 架构的 DMG 和中转服务器一起发布到 GitHub。缺省使用临时签名打包 Mac 客户端，也可为后续版本配置 Developer ID 签名与公证。[发布工作流](.github/workflows/flutter-tag.yml) · [macOS 发布签名](docs/macos-signing.md)
 
 ## 开源致谢
 

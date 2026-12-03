@@ -9,6 +9,9 @@ on:
       macos-team:
         type: string
         default: ''
+      macos-only:
+        type: boolean
+        default: false
       upload-artifact:
         type: boolean
         default: true
@@ -33,6 +36,7 @@ jobs:
     uses: ./.github/workflows/bridge.yml
 
   build-RustDeskTempTopMostWindow:
+    if: '!inputs.macos-only'
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     strategy:
       fail-fast: false
@@ -54,6 +58,7 @@ jobs:
       target_version: Windows10
 
   build-for-windows-flutter:
+    if: '!inputs.macos-only'
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
     runs-on: ${{ matrix.job.os }}
@@ -300,7 +305,6 @@ jobs:
             ./SignOutput/nearpane-*.exe
 
   build-for-macOS:
-    if: inputs.macos-team != ''
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
@@ -337,7 +341,7 @@ jobs:
           submodules: recursive
 
       - name: Import the codesign cert
-        if: inputs.upload-artifact
+        if: inputs.upload-artifact && inputs.macos-team != ''
         uses: apple-actions/import-codesign-certs@253ddeeac23f2bdad1646faac5c8c2832e800071 # v1
         with:
           p12-file-base64: ${{ secrets.MACOS_P12_BASE64 }}
@@ -345,13 +349,13 @@ jobs:
           keychain: rustdesk
 
       - name: Check sign and import sign key
-        if: inputs.upload-artifact
+        if: inputs.upload-artifact && inputs.macos-team != ''
         run: |
           security default-keychain -s rustdesk.keychain
           security find-identity -v
 
       - name: Import notarize key
-        if: inputs.upload-artifact
+        if: inputs.upload-artifact && inputs.macos-team != ''
         uses: timheuer/base64-to-file@adaa40c0c581f276132199d4cf60afa07ce60eac # v1.2
         with:
           # https://gregoryszorc.com/docs/apple-codesign/stable/apple_codesign_rcodesign.html#notarizing-and-stapling
@@ -360,7 +364,7 @@ jobs:
           encodedString: ${{ secrets.MACOS_NOTARIZE_JSON }}
 
       - name: Install rcodesign tool
-        if: inputs.upload-artifact
+        if: inputs.upload-artifact && inputs.macos-team != ''
         shell: bash
         run: |
           pushd /tmp
@@ -465,7 +469,7 @@ jobs:
           ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
 
       - name: Sign and verify the macOS app identity
-        if: inputs.upload-artifact
+        if: inputs.upload-artifact && inputs.macos-team != ''
         env:
           MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
@@ -498,14 +502,19 @@ jobs:
         env:
           PACKAGE_ARCH: ${{ matrix.job.arch }}
         run: |
+          app=./flutter/build/macos/Build/Products/Release/NearPane.app
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
+          arch="$PACKAGE_ARCH"
+          if [ "$arch" = aarch64 ]; then arch=arm64; fi
+          lipo -verify_arch "$arch" "$app/Contents/MacOS/$executable"
           create_dmg="$(readlink -f "$(command -v create-dmg)")"
           sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$create_dmg"
           create-dmg --icon "NearPane.app" 200 190 --hide-extension "NearPane.app" \
-            --window-size 800 400 --app-drop-link 600 185 "nearpane-$VERSION-$PACKAGE_ARCH.dmg" \
-            ./flutter/build/macos/Build/Products/Release/NearPane.app
+            --window-size 800 400 --app-drop-link 600 185 "nearpane-$VERSION-$PACKAGE_ARCH.dmg" "$app"
+          hdiutil verify "nearpane-$VERSION-$PACKAGE_ARCH.dmg"
 
       - name: Sign and notarize the macOS disk image
-        if: inputs.upload-artifact
+        if: inputs.upload-artifact && inputs.macos-team != ''
         env:
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
           PACKAGE_ARCH: ${{ matrix.job.arch }}

@@ -5,6 +5,11 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
+    inputs:
+      macos-preview:
+        description: Build Mac installers as workflow artifacts
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,14 +31,22 @@ jobs:
           persist-credentials: false
       - name: Validate release tag, app versions and release notes
         id: version
+        env:
+          MACOS_PREVIEW: ${{ inputs.macos-preview }}
         run: |
-          test "$GITHUB_REF_TYPE" = tag
-          python3 scripts/nearpane_release.py check "$GITHUB_REF_NAME"
-          printf 'version=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$MACOS_PREVIEW" == true ]]; then
+            version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          else
+            test "$GITHUB_REF_TYPE" = tag
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          python3 scripts/nearpane_release.py check "v$version"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Check stable macOS signing configuration
         id: macos
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_PREVIEW: ${{ inputs.macos-preview }}
           MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
           MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
           MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
@@ -41,8 +54,12 @@ jobs:
           NEARPANE_MACOS_TEAM_ID: ${{ vars.NEARPANE_MACOS_TEAM_ID }}
         run: |
           set -euo pipefail
+          if [[ "$MACOS_PREVIEW" == true ]]; then
+            printf 'team=\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ -z "${MACOS_P12_BASE64:-}${MACOS_P12_PASSWORD:-}${MACOS_CODESIGN_IDENTITY:-}${MACOS_NOTARIZE_JSON:-}${NEARPANE_MACOS_TEAM_ID:-}" ]]; then
-            echo '::notice::This release will contain Windows and relay packages. macOS release signing is not configured.'
+            echo '::notice::The macOS app will use ad hoc signing. The disk images will not be notarized.'
             printf 'team=\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -75,8 +92,10 @@ jobs:
     with:
       version: ${{ needs.validate.outputs.version }}
       macos-team: ${{ needs.validate.outputs.macos_team }}
+      macos-only: ${{ inputs.macos-preview || false }}
 
   build-relay:
+    if: '!inputs.macos-preview'
     needs: validate
     runs-on: ubuntu-24.04
     steps:
@@ -101,6 +120,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: github.ref_type == 'tag' && !inputs.macos-preview
     needs: [validate, build, build-relay]
     runs-on: ubuntu-24.04
     permissions:
@@ -118,12 +138,10 @@ jobs:
           name: nearpane-windows-aarch64
           path: installers
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: needs.validate.outputs.macos_team != ''
         with:
           name: nearpane-macos-x86_64
           path: installers
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        if: needs.validate.outputs.macos_team != ''
         with:
           name: nearpane-macos-aarch64
           path: installers
@@ -142,25 +160,29 @@ jobs:
           notes="$RUNNER_TEMP/nearpane-release-notes.md"
           cp "docs/releases/$tag.md" "$notes"
           if [[ -z "$MACOS_TEAM" ]]; then
-            printf '\n\n此版本提供 Windows 和中转服务器更新。Mac 可继续使用已安装的版本。\n\nThis release updates Windows and the relay server. Mac users can keep using their installed version.\n' >> "$notes"
+            cat >> "$notes" <<'MACOS_NOTES'
+
+          ### macOS 安装与更新
+
+          Mac 安装包使用临时签名，未经过 Apple 公证。更新前请退出邻屏并从「应用程序」移走旧的 `NearPane.app`。安装新版后，如果提示缺少权限，请移除邻屏的旧权限记录，并为新版重新打开「屏幕录制」和「辅助功能」。只移走应用包即可，保留配置和收件箱。
+
+          [查看 macOS 安装与权限恢复步骤](https://github.com/OscarVicWon/NearPane/blob/main/docs/macos-signing.md)
+
+          The Mac app uses ad hoc signing. You may need to regrant Screen Recording and Accessibility after updating.
+          MACOS_NOTES
           fi
           (
             cd installers
             for arch in x86_64 aarch64; do
-              for suffix in .msi .exe -portable.zip; do
+              for suffix in .msi .exe -portable.zip .dmg; do
                 test -s "nearpane-$RELEASE_VERSION-$arch$suffix"
               done
-              if [[ -n "$MACOS_TEAM" ]]; then
-                test -s "nearpane-$RELEASE_VERSION-$arch.dmg"
-              fi
               for os in windows macos linux; do
                 test -s "nearpane-relay-$RELEASE_VERSION-$os-$arch.zip"
               done
             done
             if [[ -n "$MACOS_TEAM" ]]; then
               printf '%s\n' "$MACOS_TEAM" > "nearpane-macos-team-$MACOS_TEAM.txt"
-            else
-              test -z "$(find . -maxdepth 1 -name '*.dmg' -print -quit)"
             fi
             sha256sum nearpane-* > SHA256SUMS.txt
           )
