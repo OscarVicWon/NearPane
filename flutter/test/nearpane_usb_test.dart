@@ -35,4 +35,32 @@ void main() {
     expect(hub.devices[2].mine, isFalse);
     expect(readUsbHub(xml, '10.7.0.10', 'DESKTOP').connected, isFalse);
   });
+
+  test('resolves the official macOS bundle executable for each USB role', () {
+    String plist(String identifier, String executable) => '''
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>$executable</string>
+<key>LSUIElement</key><true/>
+<key>CFBundleIdentifier</key><string>$identifier</string>
+</dict></plist>''';
+
+    final client = plist('com.virtualhere.client', 'VirtualHereUniversal');
+    final server = plist('com.virtualhere.vhusbd', 'vhusbdosx');
+    expect(
+      readMacUsbExecutableName(client, sharing: false),
+      'VirtualHereUniversal',
+    );
+    expect(readMacUsbExecutableName(server, sharing: true), 'vhusbdosx');
+    expect(() => readMacUsbExecutableName(client, sharing: true), throwsFormatException);
+    expect(() => readMacUsbExecutableName(server, sharing: false), throwsFormatException);
+    expect(
+      () => readMacUsbExecutableName(
+        plist('com.virtualhere.client', '../unexpected'),
+        sharing: false,
+      ),
+      throwsFormatException,
+    );
+  });
 }

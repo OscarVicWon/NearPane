@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/subnet_ui.dart';
 import 'package:flutter_hbb/desktop/nearpane_usb.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:flutter_hbb/utils/platform_channel.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -32,13 +33,25 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
   void initState() {
     super.initState();
     if (Platform.isMacOS) {
-      if (_client.isEmpty && Directory('/Applications/VirtualHereUniversal.app').existsSync()) {
-        _client = '/Applications/VirtualHereUniversal.app';
-      }
-      if (_server.isEmpty && Directory('/Applications/VirtualHereServerUniversal.app').existsSync()) {
-        _server = '/Applications/VirtualHereServerUniversal.app';
+      _client = _installedMacApp(_client, const [
+        'VirtualHereUniversal.app', 'VirtualHere.app', 'VirtualHere/VirtualHere.app',
+      ]);
+      _server = _installedMacApp(_server, const [
+        'VirtualHereServerUniversal.app', 'VirtualHereServer.app',
+      ]);
+    }
+  }
+
+  String _installedMacApp(String stored, List<String> names) {
+    if (stored.isNotEmpty && Directory(stored).existsSync()) return stored;
+    final home = Platform.environment['HOME'];
+    for (final directory in ['/Applications', if (home != null) p.join(home, 'Applications')]) {
+      for (final name in names) {
+        final path = p.join(directory, name);
+        if (Directory(path).existsSync()) return path;
       }
     }
+    return '';
   }
 
   @override
@@ -67,20 +80,18 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
   }
 
   Future<void> _chooseApp() async {
+    final sharing = _sharing;
     final path = Platform.isMacOS
-        ? await FilePicker.getDirectoryPath(
-            dialogTitle: t('选择 VirtualHere 的 .app', 'Select the VirtualHere .app'),
-            initialDirectory: '/Applications',
+        ? await RdPlatformChannel.instance.pickUsbApplication(
+            sharing
+                ? t('选择 VirtualHere USB 共享端', 'Select the VirtualHere USB Server')
+                : t('选择 VirtualHere USB 客户端', 'Select the VirtualHere USB Client'),
           )
         : (await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['exe']))
             ?.files.single.path;
     if (path == null || !mounted) return;
-    final file = await usbExecutable(path);
-    if (!await File(file).exists()) {
-      throw const FileSystemException('The VirtualHere executable was not found.');
-    }
+    await usbExecutable(path, sharing: sharing);
     if (!mounted) return;
-    final sharing = _sharing;
     await bind.mainSetLocalOption(
       key: sharing ? 'nearpane-usb-server' : 'nearpane-usb-client',
       value: path,
@@ -91,6 +102,7 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
         _server = path;
       } else {
         _client = path;
+        _visibleHub = '';
         _devices = const [];
       }
     });
@@ -133,7 +145,7 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
       'TCPPort=$usbPort',
       '',
     ].join('\n'), flush: true);
-    await openUsbApp(_server, ['-c', ini.path]);
+    await openUsbApp(_server, sharing: true, arguments: ['-c', ini.path]);
     await bind.mainSetLocalOption(key: 'nearpane-usb-share-ip', value: address);
     await bind.mainSetLocalOption(key: 'nearpane-usb-allowed', value: allow);
     if (mounted) setState(() => _notice = t(
@@ -219,8 +231,15 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
             Wrap(spacing: 8, runSpacing: 8, children: [
               OutlinedButton(
                 onPressed: _working ? null : () => _run(_chooseApp),
-                child: Text(t('选择 VirtualHere 程序', 'Choose the VirtualHere app')),
+                child: Text(_sharing
+                    ? t('选择共享端', 'Choose USB server')
+                    : t('选择客户端', 'Choose USB client')),
               ),
+              if (!_sharing && _client.isNotEmpty)
+                TextButton(
+                  onPressed: _working ? null : () => _run(() => openUsbApp(_client)),
+                  child: Text(t('打开 VirtualHere 客户端', 'Open VirtualHere Client')),
+                ),
               TextButton(
                 onPressed: _working ? null : () => _run(_vendorDownload),
                 child: Text(t('官方下载', 'Official download')),

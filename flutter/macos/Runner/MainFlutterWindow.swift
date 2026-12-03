@@ -2,6 +2,7 @@ import Cocoa
 import AVFoundation
 import FlutterMacOS
 import Network
+import UniformTypeIdentifiers
 import app_links
 import desktop_multi_window
 // import bitsdojo_window_macos
@@ -446,6 +447,22 @@ class MainFlutterWindow: NSWindow {
                         NSWorkspace.shared.open($0)
                     }
                     result(opened)
+                case "pickUsbApplication":
+                    let panel = NSOpenPanel()
+                    panel.message = call.arguments as? String ?? "Select a VirtualHere application"
+                    panel.directoryURL = FileManager.default.urls(for: .applicationDirectory, in: .localDomainMask).first
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = false
+                    panel.allowsMultipleSelection = false
+                    panel.treatsFilePackagesAsDirectories = false
+                    if #available(macOS 11.0, *) {
+                        panel.allowedContentTypes = [.applicationBundle]
+                    } else {
+                        panel.allowedFileTypes = ["app"]
+                    }
+                    panel.beginSheetModal(for: self) { response in
+                        result(response == .OK ? panel.url?.path : nil)
+                    }
                 case "bumpMouse":
                     var dx = 0
                     var dy = 0

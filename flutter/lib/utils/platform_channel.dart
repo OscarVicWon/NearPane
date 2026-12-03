@@ -74,4 +74,9 @@ class RdPlatformChannel {
         ) ??
         false;
   }
+
+  Future<String?> pickUsbApplication(String title) {
+    assert(isMacOS);
+    return _hostMethodChannel.invokeMethod<String>('pickUsbApplication', title);
+  }
 }

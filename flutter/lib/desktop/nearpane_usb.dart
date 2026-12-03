@@ -9,6 +9,7 @@ import 'package:xml/xml.dart';
 const usbPort = 7575;
 final _addressPattern = RegExp(r'^[a-zA-Z0-9_.:-]{1,200}$');
 final _vidPid = RegExp(r'^([0-9a-f]{1,4})/([0-9a-f]{1,4})$', caseSensitive: false);
+final _macExecutableName = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$');
 
 bool isPrivateUsbAddress(String value) {
   final ip = InternetAddress.tryParse(value);
@@ -89,33 +90,74 @@ UsbHub readUsbHub(String content, String host, String localHostname) {
   return UsbHub(connected, devices);
 }
 
-Future<String> usbExecutable(String path) async {
-  if (Platform.isMacOS && path.endsWith('.app')) {
-    final result = await Process.run('/usr/bin/plutil', [
-      '-extract', 'CFBundleExecutable', 'raw', '-o', '-',
-      p.join(path, 'Contents', 'Info.plist'),
-    ]);
-    final name = result.stdout.toString().trim();
-    if (result.exitCode != 0 || name.isEmpty || name == '.' || name == '..' ||
-        p.basename(name) != name) {
-      throw const FormatException('Could not read the VirtualHere app bundle.');
+String readMacUsbExecutableName(String content, {required bool sharing}) {
+  final dict = XmlDocument.parse(content).rootElement.getElement('dict');
+  final fields = dict?.childElements.toList() ?? const <XmlElement>[];
+  final values = <String, String>{};
+  for (var i = 0; i + 1 < fields.length; i += 2) {
+    if (fields[i].name.local == 'key' && fields[i + 1].name.local == 'string') {
+      values[fields[i].innerText] = fields[i + 1].innerText;
     }
-    return p.join(path, 'Contents', 'MacOS', name);
   }
-  if (!Platform.isWindows || !path.toLowerCase().endsWith('.exe')) {
-    throw const FormatException('Choose the official VirtualHere app.');
+  final expectedId = sharing ? 'com.virtualhere.vhusbd' : 'com.virtualhere.client';
+  if (values['CFBundleIdentifier'] != expectedId) {
+    throw FormatException(sharing
+        ? 'Choose the VirtualHere USB Server application.'
+        : 'Choose the VirtualHere USB Client application.');
   }
-  return path;
+  final name = values['CFBundleExecutable'] ?? '';
+  if (!_macExecutableName.hasMatch(name)) {
+    throw const FormatException('The VirtualHere bundle has no valid executable.');
+  }
+  return name;
 }
 
-Future<void> openUsbApp(String path, [List<String> arguments = const []]) async {
-  final exe = await usbExecutable(path);
+Future<String> usbExecutable(String path, {bool sharing = false}) async {
+  var exe = path;
+  if (Platform.isMacOS && p.extension(path).toLowerCase() == '.app') {
+    final result = await Process.run('/usr/bin/plutil', [
+      '-convert', 'xml1', '-o', '-',
+      p.join(path, 'Contents', 'Info.plist'),
+    ]);
+    if (result.exitCode != 0) {
+      throw const FormatException('Could not read the VirtualHere app bundle.');
+    }
+    final name = readMacUsbExecutableName(
+      result.stdout as String,
+      sharing: sharing,
+    );
+    exe = p.join(path, 'Contents', 'MacOS', name);
+  } else if (!Platform.isWindows || !path.toLowerCase().endsWith('.exe')) {
+    throw const FormatException('Choose the official VirtualHere app.');
+  }
   if (!await File(exe).exists()) {
     throw const FileSystemException('The VirtualHere executable was not found.');
   }
+  return exe;
+}
+
+Future<void> openUsbApp(
+  String path, {
+  bool sharing = false,
+  List<String> arguments = const [],
+}) async {
+  final exe = await usbExecutable(path, sharing: sharing);
   if (Platform.isMacOS) {
-    final result = await Process.run('/usr/bin/open', ['-a', path, '--args', ...arguments]);
-    if (result.exitCode != 0) throw const ProcessException('open', [], 'Could not start VirtualHere.');
+    final result = await Process.run('/usr/bin/open', [
+      '-a',
+      path,
+      if (arguments.isNotEmpty) '--args',
+      ...arguments,
+    ]);
+    if (result.exitCode != 0) {
+      final detail = result.stderr.toString().trim();
+      throw ProcessException(
+        'open',
+        const [],
+        detail.isEmpty ? 'Could not open VirtualHere.' : detail,
+        result.exitCode,
+      );
+    }
   } else {
     await Process.start(exe, arguments, mode: ProcessStartMode.detached);
   }
@@ -141,7 +183,7 @@ class UsbClient {
     try {
       final child = await Process.start(exe, ['-t', value, if (output != null) '-r=${output.path}']);
       final stdout = child.stdout.expand((chunk) => chunk).toList();
-      final stderr = child.stderr.drain<void>();
+      final stderr = child.stderr.expand((chunk) => chunk).toList();
       final exit = await child.exitCode.timeout(
         const Duration(seconds: 7),
         onTimeout: () {
@@ -150,11 +192,20 @@ class UsbClient {
         },
       );
       final console = await stdout;
-      await stderr;
+      final diagnostic = _decode(await stderr).trim();
       final bytes = output != null && await output.exists() ? await output.readAsBytes() : console;
       final reply = _decode(bytes).replaceAll('\u0000', '').trim();
       if (exit != 0 || reply.isEmpty || RegExp(r'^(IPC ERROR|ERROR|FAILED)', caseSensitive: false).hasMatch(reply)) {
-        throw const ProcessException('VirtualHere', [], 'The client did not accept the request. Check the VirtualHere window.');
+        final message = diagnostic.isNotEmpty ? diagnostic : reply;
+        final detail = message.split('\n').first.trim();
+        throw ProcessException(
+          'VirtualHere',
+          const [],
+          detail.isEmpty
+              ? 'No reply. Open the VirtualHere USB Client and complete its setup.'
+              : detail.substring(0, detail.length > 200 ? 200 : detail.length),
+          exit,
+        );
       }
       return reply;
     } finally {
