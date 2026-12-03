@@ -242,12 +242,21 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
                 ),
               TextButton(
                 onPressed: _working ? null : () => _run(_vendorDownload),
-                child: Text(t('官方下载', 'Official download')),
+                child: Text(_sharing
+                    ? t('下载共享端（插 USB 的电脑）', 'Download the USB server')
+                    : t('下载客户端（使用远程 USB 的电脑）', 'Download the USB client')),
               ),
             ]),
-            Text((_sharing ? _server : _client).isEmpty
-                ? t('尚未选择后端程序', 'Choose the backend app to continue')
-                : _sharing ? _server : _client),
+            if ((_sharing ? _server : _client).isNotEmpty)
+              Text(_sharing ? _server : _client)
+            else if (Platform.isMacOS)
+              Text(_sharing
+                  ? t('在「应用程序」中安装 VirtualHereServerUniversal.app',
+                      'Install VirtualHereServerUniversal.app in Applications')
+                  : t('在「应用程序」中安装 VirtualHereUniversal.app',
+                      'Install VirtualHereUniversal.app in Applications'))
+            else
+              Text(t('尚未选择 VirtualHere 程序', 'Choose the VirtualHere app')),
             const SizedBox(height: 14),
             if (_sharing) ...[
               TextField(

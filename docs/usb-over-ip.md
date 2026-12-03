@@ -1,8 +1,10 @@
 # 邻屏高级 USB
 
-「高级 USB」调用 VirtualHere 的客户端和共享端来提供系统级 USB 接入。Windows 和 macOS 按需从本页的「官方下载」安装对应的厂商程序和驱动，然后在邻屏选中它们。
+「高级 USB」调用 VirtualHere 的客户端和共享端来提供系统级 USB 接入。「挂载远程 USB」页提供客户端的官方下载，「共享本机 USB」页提供共享端下载。
 
-在 Mac 上，把官方 USB 客户端 `VirtualHereUniversal.app` 拖入「应用程序」，首次打开并处理 VirtualHere 的系统提示。新版邻屏会识别位于「应用程序」的常见安装，其他位置可以用「选择客户端」直接选中整个 `.app`。共享端请选 `VirtualHereServerUniversal.app`。
+在用远程 USB 的 Mac 上，下载 [VirtualHereUniversal.dmg](https://www.virtualhere.com/sites/default/files/usbclient/VirtualHereUniversal.dmg)，把 `VirtualHereUniversal.app` 拖入「应用程序」，首次打开并处理 VirtualHere 的系统提示。客户端的窗口有「USB Hubs」设备列表。新版邻屏会识别位于「应用程序」的常见安装，其他位置可以用「选择客户端」直接选中整个 `.app`。
+
+在插着 USB 的 Mac 上，使用 `VirtualHereServerUniversal.app`。该窗口用于启动和停止 USB 共享服务。
 
 1. 在插着 USB 的电脑选「共享本机 USB」。填写这台电脑的局域网或 VPN IPv4，填写允许共享设备的 VID/PID，例如 `10c4/ea60`，点击「启动共享端」。处理 VirtualHere 的系统授权。
 2. 在需要使用设备的电脑选「挂载远程 USB」。输入共享端的 IPv4，点「连接共享端」，然后在列表中选择「挂载」。系统识别后可以在串口、IDE 等软件里使用它。
