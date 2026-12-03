@@ -14,16 +14,23 @@ import '../models/platform_model.dart';
 import '../utils/multi_window_manager.dart';
 import '../utils/platform_channel.dart';
 
-Map<String, dynamic> _runtimeState = const {};
+final _runtimeState = ValueNotifier<Map<String, dynamic>>(const {});
+int _runtimeRequest = 0;
 
 // Settings builds read the last snapshot. Filesystem and platform account checks
 // must run on the bridge worker pool, not on the Flutter UI isolate.
-Map<String, dynamic> desktopRuntimeState() => _runtimeState;
+ValueListenable<Map<String, dynamic>> get desktopRuntimeState => _runtimeState;
 
 Future<Map<String, dynamic>> _refreshDesktopRuntimeState() async {
+  final request = ++_runtimeRequest;
   final value = await bind.mainGetOption(key: 'desktop-runtime');
-  _runtimeState = value.isEmpty ? {} : jsonDecode(value) as Map<String, dynamic>;
-  return _runtimeState;
+  final state = value.isEmpty
+      ? <String, dynamic>{}
+      : jsonDecode(value) as Map<String, dynamic>;
+  if (request == _runtimeRequest && !mapEquals(_runtimeState.value, state)) {
+    _runtimeState.value = state;
+  }
+  return state;
 }
 
 Future<String> setDesktopAutostart(bool enabled) async {
@@ -100,15 +107,15 @@ Future<void> initializeDesktopRuntime() async {
           ? text('Ready for remote connections', '可接收远程连接', '可接受遠端連線')
           : text('Remote access is not ready', '远程访问尚未就绪', '遠端存取尚未就緒');
       final options = {
-        'openLabel': '${text('Open', '打开', '開啟')} SubnetDesk',
+        'openLabel': '${text('Open', '打开', '開啟')} NearPane',
         'settingsLabel': '${text('Settings', '设置', '設定')}…',
         'sharingLabel': text('Allow remote access', '允许远程访问', '允許遠端存取'),
         'autostartLabel': text('Start at login', '登录时自动启动', '登入時自動啟動'),
         'dataLabel': text('Open data folder', '打开数据文件夹', '開啟資料夾'),
-        'quitLabel': '${text('Quit', '退出', '結束')} SubnetDesk',
+        'quitLabel': '${text('Quit', '退出', '結束')} NearPane',
         'sharing': sharing,
         'autostart': state['autostart'] == true,
-        'status': 'SubnetDesk — $status',
+        'status': 'NearPane — $status',
       };
       final serialized = jsonEncode(options);
       if (serialized == _lastTrayOptions && desktopTrayAvailable) return;

@@ -327,6 +327,7 @@ class _GeneralState extends State<_General> {
       : Get.find<RxBool>(tag: 'stop-service');
   RxBool serviceBtnEnabled = true.obs;
   final GlobalKey _minToolbarOptionKey = GlobalKey();
+  bool _changingAutostart = false;
 
   @override
   Widget build(BuildContext context) {
@@ -343,6 +344,7 @@ class _GeneralState extends State<_General> {
           if (!isWeb) WaylandCard(),
         ] else ...[
           theme(),
+          if (isWindows || isMacOS) startup(),
           if (!bind.isIncomingOnly()) interaction(),
           Center(child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1064),
@@ -458,43 +460,68 @@ class _GeneralState extends State<_General> {
     });
   }
 
+  Future<void> _changeAutostart(bool enabled) async {
+    setState(() => _changingAutostart = true);
+    try {
+      final error = await setDesktopAutostart(enabled);
+      if (mounted && error.isNotEmpty) BotToast.showText(text: error);
+    } catch (error) {
+      debugPrint('Could not change login startup: $error');
+      if (mounted) {
+        BotToast.showText(text: subnetText(
+          context,
+          '无法更改登录自启，请重试。',
+          'Could not change login startup. Try again.',
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _changingAutostart = false);
+    }
+  }
+
   Widget startup() {
-    final runtime = desktopRuntimeState();
-    final closeToTray = bind.mainGetLocalOption(key: 'close-to-tray') != 'N';
-    return _Card(
-      title: 'Start on boot',
-      children: [
-        SwitchListTile(
-          title: Text(translate('Start on boot')),
-          value: runtime['autostart'] == true,
-          onChanged: (enabled) async {
-            final error = await setDesktopAutostart(enabled);
-            if (!mounted) return;
-            setState(() {});
-            if (error.isNotEmpty) BotToast.showText(text: error);
-          },
-        ),
-        SwitchListTile(
-          title: Text(translate('Close to tray')),
-          value: closeToTray,
-          onChanged: (enabled) async {
-            await bind.mainSetLocalOption(
-              key: 'close-to-tray',
-              value: enabled ? 'Y' : 'N',
-            );
-            if (mounted) setState(() {});
-          },
-        ),
-        ListTile(
-          title: Text(translate('Open data folder')),
-          subtitle: Text(runtime['data_dir'] as String? ?? ''),
-          onTap: () async {
-            final path = runtime['data_dir'] as String?;
-            if (path != null && path.isNotEmpty)
-              await launchUrl(Uri.directory(path));
-          },
-        ),
-      ],
+    return ValueListenableBuilder<Map<String, dynamic>>(
+      valueListenable: desktopRuntimeState,
+      builder: (context, runtime, _) => _Card(
+        title: subnetText(context, '应用启动', 'App startup'),
+        children: [
+          SwitchListTile(
+            title: Text(subnetText(context, '登录时自动启动', 'Start at login')),
+            subtitle: Text(subnetText(
+              context,
+              '登录系统后，邻屏在后台启动。',
+              'NearPane starts in the background after you sign in.',
+            )),
+            value: runtime['autostart'] == true,
+            onChanged: _changingAutostart || !runtime.containsKey('autostart')
+                ? null
+                : _changeAutostart,
+          ),
+          if (widget.hostOnly) ...[
+            SwitchListTile(
+              title: Text(translate('Close to tray')),
+              value: bind.mainGetLocalOption(key: 'close-to-tray') != 'N',
+              onChanged: (enabled) async {
+                await bind.mainSetLocalOption(
+                  key: 'close-to-tray',
+                  value: enabled ? 'Y' : 'N',
+                );
+                if (mounted) setState(() {});
+              },
+            ),
+            ListTile(
+              title: Text(translate('Open data folder')),
+              subtitle: Text(runtime['data_dir'] as String? ?? ''),
+              onTap: () async {
+                final path = runtime['data_dir'] as String?;
+                if (path != null && path.isNotEmpty) {
+                  await launchUrl(Uri.directory(path));
+                }
+              },
+            ),
+          ],
+        ],
+      ),
     );
   }
 
