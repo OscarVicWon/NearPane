@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
+import 'package:flutter_hbb/common/widgets/subnet_ui.dart';
 import 'package:flutter_hbb/utils/event_loop.dart';
 import 'package:get/get.dart';
 import 'package:path/path.dart' as path;
@@ -11,6 +12,7 @@ import 'package:flutter_hbb/web/dummy.dart'
     if (dart.library.html) 'package:flutter_hbb/web/web_unique.dart';
 
 import '../consts.dart';
+import '../desktop/nearpane_quick_send.dart';
 import 'model.dart';
 import 'platform_model.dart';
 
@@ -66,6 +68,11 @@ class FileModel {
   late final GetDialogManager getDialogManager;
   SessionID get sessionId => getSessionID();
   late final FileDialogEventLoop evtLoop;
+  final _quickSend = <String>{};
+  bool _quickReady = false;
+  bool _sendingQuickFiles = false;
+  bool _closing = false;
+  int _quickSession = 0;
 
   FileModel(this.parent) {
     getSessionID = () => parent.target!.sessionId;
@@ -89,14 +96,80 @@ class FileModel {
     evtLoop = FileDialogEventLoop();
   }
 
-  Future<void> onReady() async {
+  Future<void> onReady({bool authenticated = true}) async {
+    final generation = ++_quickSession;
+    _quickReady = false;
     fileFetcher.beginRemoteSession();
     await evtLoop.onReady();
     if (!isWeb) await localController.onReady();
     await remoteController.onReady();
+    if (generation == _quickSession && authenticated) {
+      _quickReady = true;
+      unawaited(_sendQuickFiles());
+    }
+  }
+
+  void queueQuickSend(Iterable<String> paths) {
+    _quickSend.addAll(paths.where((path) => path.isNotEmpty));
+    unawaited(_sendQuickFiles());
+  }
+
+  Future<void> _sendQuickFiles() async {
+    if (!_quickReady || _sendingQuickFiles || _quickSend.isEmpty) return;
+    _sendingQuickFiles = true;
+    final generation = _quickSession;
+    final files = _quickSend.toList();
+    _quickSend.clear();
+    void notice(String zh, String en) {
+      final context = Get.context;
+      showToast(context == null ? en : subnetText(context, zh, en));
+    }
+    try {
+      final peer = parent.target?.ffiModel.pi;
+      final inbox = peer?.platformAdditions['quick_file_inbox'];
+      final windows = peer?.platform == kPeerPlatformWindows;
+      final pathStyle = path.Context(style: windows ? path.Style.windows : path.Style.posix);
+      if (inbox is! String || !pathStyle.isAbsolute(inbox)) {
+        notice('对方没有可用的快传收件箱，可在文件窗口选择目标目录。',
+            'The remote inbox is unavailable. Choose a destination in the file window.');
+        return;
+      }
+      final items = SelectedItems(isLocal: true);
+      for (final file in await collectQuickSendFiles(files)) {
+        items.add(Entry()
+          ..path = file.path
+          ..name = file.name
+          ..size = file.size);
+      }
+      if (generation != _quickSession) {
+        if (!_closing) _quickSend.addAll(files);
+        return;
+      }
+      if (items.items.length < files.length) {
+        notice('快传已跳过目录、不可访问的文件或重名文件。',
+            'Quick send skipped folders, unavailable files, or duplicate names.');
+      }
+      if (items.items.isEmpty) return;
+      await localController.sendFiles(items, DirectoryData(
+        FileDirectory()..path = inbox,
+        DirectoryOptions(isWindows: windows),
+      ));
+    } catch (error) {
+      debugPrint('Quick file send failed: $error');
+      notice('快传失败，请重新拖入文件。', 'Quick send failed. Drop the files again.');
+    } finally {
+      _sendingQuickFiles = false;
+      if (_quickReady && !_closing && _quickSend.isNotEmpty) {
+        unawaited(_sendQuickFiles());
+      }
+    }
   }
 
   Future<void> close() async {
+    _closing = true;
+    _quickReady = false;
+    _quickSession++;
+    _quickSend.clear();
     await evtLoop.close();
     parent.target?.dialogManager.dismissAll();
     await localController.close();

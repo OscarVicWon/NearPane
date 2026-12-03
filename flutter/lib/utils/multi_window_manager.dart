@@ -242,11 +242,13 @@ class RustDeskMultiWindowManager {
     List<int> windows, {
     String? password,
     bool? isRDP,
+    List<String> quickSendPaths = const [],
   }) async {
     var params = {
       "type": type.index,
       "id": remoteId,
       "password": password,
+      if (quickSendPaths.isNotEmpty) "quickSendPaths": quickSendPaths,
     };
     if (isRDP != null) {
       params['isRDP'] = isRDP;
@@ -257,7 +259,7 @@ class RustDeskMultiWindowManager {
     bool openInTabs = type != WindowType.RemoteDesktop ||
         mainGetLocalBoolOptionSync(kOptionOpenNewConnInTabs);
 
-    if (windows.length > 1 || !openInTabs) {
+    if (quickSendPaths.isEmpty && (windows.length > 1 || !openInTabs)) {
       for (final windowId in windows) {
         if (await DesktopMultiWindow.invokeMethod(
             windowId, kWindowEventActiveSession, remoteId)) {
@@ -285,6 +287,7 @@ class RustDeskMultiWindowManager {
   Future<MultiWindowCallResult> newFileTransfer(
     String remoteId, {
     String? password,
+    List<String> quickSendPaths = const [],
   }) async {
     return await newSession(
       WindowType.FileTransfer,
@@ -292,6 +295,7 @@ class RustDeskMultiWindowManager {
       remoteId,
       _fileTransferWindows,
       password: password,
+      quickSendPaths: quickSendPaths,
     );
   }
 

@@ -1,19 +1,34 @@
 use std::{
     fs::{self, DirBuilder},
     io::{self, ErrorKind},
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
+
+pub(crate) const FILE_INBOX_NAME: &str = "NearPane Inbox";
 
 pub(crate) fn create_file_inbox(home: &Path) -> io::Result<PathBuf> {
     if !home.is_absolute() || home.parent().is_none() {
         return Err(io::Error::new(ErrorKind::InvalidInput, "Invalid home directory"));
     }
-    let path = home.join("NearPane Inbox");
-    match DirBuilder::new().mode(0o700).create(&path) {
+    let path = home.join(FILE_INBOX_NAME);
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(&path) {
         Ok(()) => Ok(path),
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-            if fs::symlink_metadata(&path)?.is_dir() {
+            let metadata = fs::symlink_metadata(&path)?;
+            #[cfg(windows)]
+            let is_reparse_point = {
+                use std::os::windows::fs::MetadataExt;
+                metadata.file_attributes() & 0x400 != 0
+            };
+            #[cfg(not(windows))]
+            let is_reparse_point = false;
+            if metadata.is_dir() && !is_reparse_point {
                 Ok(path)
             } else {
                 Err(io::Error::new(
@@ -26,7 +41,7 @@ pub(crate) fn create_file_inbox(home: &Path) -> io::Result<PathBuf> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};

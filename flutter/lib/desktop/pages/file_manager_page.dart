@@ -57,12 +57,23 @@ class FileManagerPage extends StatefulWidget {
       {Key? key,
       required this.id,
       required this.password,
-      this.tabController})
-      : super(key: key);
+      this.tabController,
+      List<String> quickSendPaths = const []})
+      : _pendingQuickSend = [...quickSendPaths], super(key: key);
   final String id;
   final String? password;
   final DesktopTabController? tabController;
   final SimpleWrapper<State<FileManagerPage>?> _lastState = SimpleWrapper(null);
+  final List<String> _pendingQuickSend;
+
+  void queueQuickSend(List<String> paths) {
+    final state = _lastState.value as _FileManagerPageState?;
+    if (state != null && state.mounted) {
+      state.model.queueQuickSend(paths);
+    } else {
+      _pendingQuickSend.addAll(paths);
+    }
+  }
 
   FFI get ffi => (_lastState.value! as _FileManagerPageState)._ffi;
 
@@ -91,6 +102,8 @@ class _FileManagerPageState extends State<FileManagerPage>
   void initState() {
     super.initState();
     _ffi = FFI(null);
+    model.queueQuickSend(widget._pendingQuickSend);
+    widget._pendingQuickSend.clear();
     _ffi.start(widget.id,
         isFileTransfer: true,
         password: widget.password);

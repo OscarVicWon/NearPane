@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/consts.dart';
@@ -14,8 +16,10 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'dart:convert';
 import '../../desktop/host_access_state.dart';
 import '../../desktop/widgets/host_access_controls.dart';
+import '../../desktop/widgets/nearpane_connection_check.dart';
 import '../../desktop/widgets/nearpane_relay_page.dart';
 import '../../desktop/widgets/nearpane_usb_page.dart';
+import '../../utils/multi_window_manager.dart';
 
 import 'peer_card.dart';
 import 'device_art.dart';
@@ -270,6 +274,22 @@ class _LanWorkspacePageState extends State<LanWorkspacePage>
     }
   }
 
+  Future<void> _quickSend(WorkspaceDevice device, List<String> paths) async {
+    if (bind.isIncomingOnly() || paths.isEmpty) return;
+    try {
+      await rustDeskWinManager.newFileTransfer(
+        device.id,
+        password: '',
+        quickSendPaths: paths,
+      );
+    } catch (error) {
+      debugPrint('Could not open a quick file session: $error');
+      if (mounted) {
+        showToast(subnetText(context, '无法打开快传，请重试。', 'Could not open quick send. Try again.'));
+      }
+    }
+  }
+
   Future<void> _favorite(WorkspaceDevice device) async {
     try {
       final ids = (await bind.mainGetFav()).toSet();
@@ -367,6 +387,9 @@ class _LanWorkspacePageState extends State<LanWorkspacePage>
       onRenameGroup: favoriteGroupModel.renameGroup,
       onDeleteGroup: favoriteGroupModel.deleteGroup,
       onConnect: _connect,
+      onQuickSend: !widget.mobile && (isWindows || isMacOS) && !bind.isIncomingOnly()
+          ? _quickSend : null,
+      connectionChecks: !widget.mobile && (isWindows || isMacOS),
       onFavorite: _favorite,
       onRefresh: _refresh,
       onSettings: widget.onSettings,
@@ -424,6 +447,8 @@ class LanWorkspace extends StatefulWidget {
     this.hostPermissionLabel = '',
     this.onDiscoveryChanged,
     this.onRemoteChanged,
+    this.onQuickSend,
+    this.connectionChecks = false,
   });
   final List<WorkspaceDevice> nearby, recent, favorites;
   final void Function(WorkspaceDevice, LanTool) onConnect;
@@ -446,6 +471,8 @@ class LanWorkspace extends StatefulWidget {
   final String hostPermissionLabel;
   final Future<void> Function(bool)? onDiscoveryChanged;
   final Future<bool> Function(bool)? onRemoteChanged;
+  final Future<void> Function(WorkspaceDevice, List<String>)? onQuickSend;
+  final bool connectionChecks;
 
   @override
   State<LanWorkspace> createState() => _LanWorkspaceState();
@@ -640,6 +667,11 @@ class _LanWorkspaceState extends State<LanWorkspace> {
                           icon: const Icon(Icons.add_rounded, size: 22),
                         ),
                       ],
+                      if (widget.connectionChecks) IconButton(
+                        tooltip: t('连接自检', 'Connection check'),
+                        onPressed: _checkConnection,
+                        icon: const Icon(Icons.network_check_outlined, size: 22),
+                      ),
                       IconButton(
                         tooltip: t('设置', 'Settings'),
                         onPressed: widget.onSettings,
@@ -842,7 +874,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
                     fit: BoxFit.scaleDown,
                     child: SizedBox(
                       width: contentWidth,
-                      child: Padding(
+                      child: _dropFilesOn(device, Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Column(
                           key: const ValueKey('workspace-hero-identity'),
@@ -907,7 +939,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
                             ),
                           ],
                         ),
-                      ),
+                      )),
                     ),
                   ),
                 ),
@@ -1307,6 +1339,12 @@ class _LanWorkspaceState extends State<LanWorkspace> {
             case 'copy-address':
               _copy(device.connectionAddress);
               return;
+            case 'quick-send':
+              _pickQuickFiles(device);
+              return;
+            case 'connection-check':
+              _checkConnection(device);
+              return;
             default:
               widget.onConnect(device, LanTool.values.byName(value));
           }
@@ -1326,6 +1364,16 @@ class _LanWorkspaceState extends State<LanWorkspace> {
             value: 'files',
             child: Text(t('文件传输', 'File transfer')),
           ),
+          if (widget.onQuickSend != null && isWindows)
+            PopupMenuItem(
+              value: 'quick-send',
+              child: Text(t('快传文件…', 'Quick send files…')),
+            ),
+          if (widget.connectionChecks)
+            PopupMenuItem(
+              value: 'connection-check',
+              child: Text(t('连接自检', 'Connection check')),
+            ),
           PopupMenuItem(value: 'terminal', child: Text(t('终端', 'Terminal'))),
           PopupMenuItem(value: 'camera', child: Text(t('摄像头', 'Camera'))),
           if (!widget.mobile) ...[
@@ -1349,6 +1397,40 @@ class _LanWorkspaceState extends State<LanWorkspace> {
           ],
         ],
       );
+
+  Future<void> _pickQuickFiles(WorkspaceDevice device) async {
+    try {
+      final picked = await FilePicker.pickFiles(allowMultiple: true);
+      if (picked != null && mounted) {
+        await widget.onQuickSend?.call(device, picked.paths.whereType<String>().toList());
+      }
+    } catch (error) {
+      debugPrint('Could not select quick send files: $error');
+      if (mounted) showToast(t('无法选择文件。', 'Could not choose files.'));
+    }
+  }
+
+  void _checkConnection([WorkspaceDevice? device]) {
+    final address = device?.connectionAddress;
+    showNearPaneConnectionCheck(
+      context,
+      peerName: device?.displayName,
+      address: address != null && !isDeviceFingerprint(address) &&
+          validLanWorkspaceAddress(address) ? address : null,
+      onThisDevice: () => _navigate(2),
+      onRelay: () => _navigate(3),
+      onUsb: widget.incomingOnly ? null : () => _navigate(4),
+    );
+  }
+
+  Widget _dropFilesOn(WorkspaceDevice? device, Widget child) {
+    final send = widget.onQuickSend;
+    if (send == null || device == null) return child;
+    return _QuickFileDrop(
+      onFiles: (files) => send(device, files),
+      child: child,
+    );
+  }
 
   void _groupUndoNotice(String message, bool Function()? undo) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1706,7 +1788,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
     bool compact = false,
     bool reconnect = false,
     bool dense = false,
-  }) => InkWell(
+  }) => _dropFilesOn(device, InkWell(
     key: ValueKey('device-row-' + device.id),
     borderRadius: BorderRadius.circular(16),
     onTap: () => widget.mobile
@@ -1773,7 +1855,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
         ],
       ),
     ),
-  );
+  ));
 
   List<WorkspaceDevice> get _listedDevices {
     final map = <String, WorkspaceDevice>{};
@@ -1818,6 +1900,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
         onRefresh: widget.onRefresh,
         onConnect: widget.onConnect,
         actions: _deviceActions,
+        dropTarget: _dropFilesOn,
       );
     }
     final devices = _listedDevices;
@@ -2069,7 +2152,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
         ),
       ],
     );
-    return InkWell(
+    return _dropFilesOn(device, InkWell(
       key: ValueKey('device-row-${device.id}'),
       onTap: () => widget.mobile
           ? setState(() => _detail = device)
@@ -2114,7 +2197,7 @@ class _LanWorkspaceState extends State<LanWorkspace> {
                 ],
               ),
       ),
-    );
+    ));
   }
 
   Widget _groupFilters() => Padding(
@@ -2731,6 +2814,48 @@ class _LanWorkspaceState extends State<LanWorkspace> {
         LanTool.desktop,
       );
   }
+}
+
+class _QuickFileDrop extends StatefulWidget {
+  const _QuickFileDrop({required this.onFiles, required this.child});
+
+  final Future<void> Function(List<String> paths) onFiles;
+  final Widget child;
+
+  @override
+  State<_QuickFileDrop> createState() => _QuickFileDropState();
+}
+
+class _QuickFileDropState extends State<_QuickFileDrop> {
+  bool _hovering = false;
+
+  @override
+  Widget build(BuildContext context) => DropTarget(
+    onDragEntered: (_) => setState(() => _hovering = true),
+    onDragExited: (_) => setState(() => _hovering = false),
+    onDragDone: (event) {
+      setState(() => _hovering = false);
+      unawaited(widget.onFiles(event.files.map((file) => file.path).toList()));
+    },
+    child: Stack(
+      children: [
+        widget.child,
+        if (_hovering)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Theme.of(context).colorScheme.primary),
+                ),
+                child: Center(child: Text(subnetText(context, '松开快传', 'Drop to send'))),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 bool validLanWorkspaceAddress(String value) {

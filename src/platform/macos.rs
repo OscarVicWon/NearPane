@@ -35,9 +35,6 @@ use std::{
     sync::Mutex,
 };
 
-mod file_inbox;
-pub(crate) use file_inbox::create_file_inbox;
-
 // macOS boolean_t is defined as `int` in <mach/boolean.h>
 type BooleanT = hbb_common::libc::c_int;
 

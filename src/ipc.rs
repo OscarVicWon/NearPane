@@ -347,6 +347,8 @@ pub enum Data {
     UserSid(Option<u32>),
     OnlineStatus(Option<(i64, bool)>),
     LanServerStatus(Option<(String, String)>),
+    #[cfg(all(feature = "flutter", any(target_os = "macos", target_os = "windows")))]
+    FileInboxReceived,
     Config((String, Option<String>)),
     Options(Option<HashMap<String, String>>),
     RawMessage(Vec<u8>),
@@ -825,6 +827,11 @@ async fn handle(data: Data, stream: &mut Connection) {
                     ))))
                     .await
             );
+        }
+        #[cfg(all(feature = "flutter", any(target_os = "macos", target_os = "windows")))]
+        Data::FileInboxReceived => {
+            let event = serde_json::json!({"name": "file_inbox_received"}).to_string();
+            let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, event);
         }
         #[cfg(feature = "flutter")]
         Data::VideoConnCount(None) => {

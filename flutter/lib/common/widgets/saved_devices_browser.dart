@@ -17,6 +17,7 @@ class _SavedDevicesBrowser extends StatefulWidget {
     required this.onRefresh,
     required this.onConnect,
     required this.actions,
+    required this.dropTarget,
   });
   final List<WorkspaceDevice> nearby, recent, favorites;
   final List<FavoriteGroup> groups;
@@ -29,6 +30,7 @@ class _SavedDevicesBrowser extends StatefulWidget {
   final VoidCallback onAdd, onRefresh;
   final void Function(WorkspaceDevice, LanTool) onConnect;
   final Widget Function(WorkspaceDevice, {Key? key}) actions;
+  final Widget Function(WorkspaceDevice, Widget) dropTarget;
 
   @override
   State<_SavedDevicesBrowser> createState() => _SavedDevicesBrowserState();
@@ -1049,7 +1051,7 @@ class _SavedDevicesBrowserState extends State<_SavedDevicesBrowser> {
                                           ),
                                         ],
                                       );
-                                      return Material(
+                                      return widget.dropTarget(d, Material(
                                         color: _selected.contains(d.id)
                                             ? Theme.of(context)
                                                   .colorScheme
@@ -1122,7 +1124,7 @@ class _SavedDevicesBrowserState extends State<_SavedDevicesBrowser> {
                                                   ),
                                           ),
                                         ),
-                                      );
+                                      ));
                                     },
                                   ),
                                 ),

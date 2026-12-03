@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -46,6 +47,7 @@ Timer? _trayTimer;
 bool _updatingTray = false;
 String _lastTrayOptions = '';
 bool _trayUnavailableReported = false;
+bool _inboxNoticePending = false;
 
 Future<void> _handleDesktopAction(String action) async {
   switch (action) {
@@ -83,6 +85,11 @@ Future<void> _handleDesktopAction(String action) async {
 
 Future<void> initializeDesktopRuntime() async {
   if (!isDesktop) return;
+  if (isWindows || isMacOS) {
+    platformFFI.registerEventHandler('file_inbox_received', 'file_inbox', (_) async {
+      _inboxNoticePending = true;
+    });
+  }
   Future<void> update() async {
     if (_updatingTray) return;
     _updatingTray = true;
@@ -99,6 +106,19 @@ Future<void> initializeDesktopRuntime() async {
             traditional: traditional,
             translate: translate,
           );
+      if (_inboxNoticePending && await windowManager.isVisible()) {
+        BotToast.showSimpleNotification(
+          title: text('File received', '已收到文件', '已收到檔案'),
+          subTitle: text('Open inbox', '打开收件箱', '開啟收件匣'),
+          onTap: () async {
+            final home = await bind.mainGetHomeDir();
+            if (home.isNotEmpty) {
+              await launchUrl(Uri.directory(p.join(home, 'NearPane Inbox')));
+            }
+          },
+        );
+        _inboxNoticePending = false;
+      }
       final status = !sharing
           ? text('Remote access is off', '远程访问已关闭', '遠端存取已關閉')
           : state['configured'] != true

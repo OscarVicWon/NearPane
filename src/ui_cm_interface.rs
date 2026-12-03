@@ -947,6 +947,19 @@ async fn handle_fs(
             if let Some(job) = fs::remove_job(id, write_jobs) {
                 job.modify_time();
                 send_raw(fs::new_done(id, file_num), tx);
+                #[cfg(all(feature = "flutter", any(target_os = "macos", target_os = "windows")))]
+                if let fs::DataSource::FilePath(path) = &job.data_source {
+                    let inbox = Config::get_home().join(crate::file_inbox::FILE_INBOX_NAME);
+                    if path.parent() == Some(inbox.as_path()) && path.is_file() {
+                        hbb_common::tokio::spawn(async {
+                            if let Ok(mut conn) = crate::ipc::connect(1000, "").await {
+                                if let Err(err) = conn.send(&Data::FileInboxReceived).await {
+                                    log::debug!("Could not send file receipt notice: {err}");
+                                }
+                            }
+                        });
+                    }
+                }
                 tx_log.map(|tx| tx.send(serialize_transfer_job(&job, true, false, "")));
             }
         }
@@ -1437,7 +1450,7 @@ async fn read_dir(dir: &str, include_hidden: bool, tx: &UnboundedSender<Data>) {
             let home = Config::get_home();
             #[cfg(target_os = "macos")]
             if crate::platform::macos::use_file_inbox() {
-                let path = crate::platform::macos::create_file_inbox(&home)?;
+                let path = crate::file_inbox::create_file_inbox(&home)?;
                 return fs::read_dir(&path, include_hidden);
             }
             home

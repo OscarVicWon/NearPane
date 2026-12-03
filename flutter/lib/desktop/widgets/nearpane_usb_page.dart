@@ -33,26 +33,11 @@ class _NearPaneUsbPageState extends State<NearPaneUsbPage> {
   void initState() {
     super.initState();
     if (Platform.isMacOS) {
-      _client = _installedMacApp(_client, const [
-        'VirtualHereUniversal.app', 'VirtualHere.app', 'VirtualHere/VirtualHere.app',
-      ]);
-      _server = _installedMacApp(_server, const [
-        'VirtualHereServerUniversal.app', 'VirtualHereServer.app',
-      ]);
+      _client = findInstalledMacUsbApp(_client, sharing: false);
+      _server = findInstalledMacUsbApp(_server, sharing: true);
     }
   }
 
-  String _installedMacApp(String stored, List<String> names) {
-    if (stored.isNotEmpty && Directory(stored).existsSync()) return stored;
-    final home = Platform.environment['HOME'];
-    for (final directory in ['/Applications', if (home != null) p.join(home, 'Applications')]) {
-      for (final name in names) {
-        final path = p.join(directory, name);
-        if (Directory(path).existsSync()) return path;
-      }
-    }
-    return '';
-  }
 
   @override
   void dispose() {

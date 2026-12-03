@@ -1376,7 +1376,7 @@ class FfiModel with ChangeNotifier {
       virtualMouseMode.loadOptions();
     }
     if (connType == ConnType.fileTransfer) {
-      parent.target?.fileModel.onReady();
+      parent.target?.fileModel.onReady(authenticated: !isCache);
     } else if (connType == ConnType.terminal) {
       // Call onReady on all registered terminal models
       final models = parent.target?._terminalModels.values ?? [];

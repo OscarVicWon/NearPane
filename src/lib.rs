@@ -21,6 +21,8 @@ pub mod ipc;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 mod diagnostics;
 mod device_type;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod file_inbox;
 mod lan;
 mod lan_devices;
 mod lan_identity;

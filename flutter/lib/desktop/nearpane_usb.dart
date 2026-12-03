@@ -11,6 +11,21 @@ final _addressPattern = RegExp(r'^[a-zA-Z0-9_.:-]{1,200}$');
 final _vidPid = RegExp(r'^([0-9a-f]{1,4})/([0-9a-f]{1,4})$', caseSensitive: false);
 final _macExecutableName = RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$');
 
+String findInstalledMacUsbApp(String stored, {required bool sharing}) {
+  if (stored.isNotEmpty && Directory(stored).existsSync()) return stored;
+  final names = sharing
+      ? const ['VirtualHereServerUniversal.app', 'VirtualHereServer.app']
+      : const ['VirtualHereUniversal.app', 'VirtualHere.app', 'VirtualHere/VirtualHere.app'];
+  final home = Platform.environment['HOME'];
+  for (final directory in ['/Applications', if (home != null) p.join(home, 'Applications')]) {
+    for (final name in names) {
+      final path = p.join(directory, name);
+      if (Directory(path).existsSync()) return path;
+    }
+  }
+  return '';
+}
+
 bool isPrivateUsbAddress(String value) {
   final ip = InternetAddress.tryParse(value);
   if (ip == null || ip.type != InternetAddressType.IPv4) return false;

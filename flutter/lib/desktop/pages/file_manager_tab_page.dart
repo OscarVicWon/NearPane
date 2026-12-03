@@ -29,6 +29,11 @@ class _FileManagerTabPageState extends State<FileManagerTabPage> {
   static const IconData selectedIcon = Icons.file_copy_sharp;
   static const IconData unselectedIcon = Icons.file_copy_outlined;
 
+  List<String> _quickSendPaths(Map<String, dynamic> args) {
+    final paths = args['quickSendPaths'];
+    return paths is List ? paths.whereType<String>().toList() : const [];
+  }
+
   _FileManagerTabPageState(Map<String, dynamic> params) {
     Get.put(DesktopTabController(tabType: DesktopTabType.fileTransfer));
     tabController.onSelected = (id) {
@@ -55,6 +60,7 @@ class _FileManagerTabPageState extends State<FileManagerTabPage> {
           id: params['id'],
           password: params['password'],
           tabController: tabController,
+          quickSendPaths: _quickSendPaths(params),
         )));
   }
 
@@ -70,9 +76,16 @@ class _FileManagerTabPageState extends State<FileManagerTabPage> {
         return tabController.state.value.tabs.map((tab) => tab.label).join(',');
       }
       if (call.method == kWindowEventNewFileTransfer) {
-        final args = jsonDecode(call.arguments);
-        final id = args['id'];
+        final args = jsonDecode(call.arguments) as Map<String, dynamic>;
+        final id = args['id'] as String;
         windowOnTop(windowId());
+        final existing = tabController.state.value.tabs
+            .where((tab) => tab.key == id).firstOrNull;
+        if (existing != null && existing.page is FileManagerPage) {
+          (existing.page as FileManagerPage).queueQuickSend(_quickSendPaths(args));
+          tabController.add(existing);
+          return;
+        }
         tabController.add(TabInfo(
             key: id,
             label: id,
@@ -92,6 +105,7 @@ class _FileManagerTabPageState extends State<FileManagerTabPage> {
               id: id,
               password: args['password'],
               tabController: tabController,
+              quickSendPaths: _quickSendPaths(args),
             )));
       } else if (call.method == "onDestroy") {
         tabController.clear();

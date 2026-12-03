@@ -1309,6 +1309,22 @@ impl Connection {
         if use_file_inbox {
             platform_additions.insert("macos_file_inbox".into(), json!(true));
         }
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if self.file_transfer.is_some() && (cfg!(windows) || use_file_inbox) {
+            let inbox = tokio::task::spawn_blocking(|| {
+                crate::file_inbox::create_file_inbox(&Config::get_home())
+            })
+            .await;
+            match inbox {
+                Ok(Ok(path)) => {
+                    if let Some(path) = path.to_str() {
+                        platform_additions.insert("quick_file_inbox".into(), json!(path));
+                    }
+                }
+                Ok(Err(err)) => log::warn!("Could not create the file inbox: {err}"),
+                Err(err) => log::warn!("Could not prepare the file inbox: {err}"),
+            }
+        }
         #[cfg(target_os = "linux")]
         {
             if crate::platform::current_is_wayland() {
