@@ -235,6 +235,16 @@ class _LanServerInfoPanelState extends State<LanServerInfoPanel> {
           !widget.setupIssues.contains(SetupReadinessIssue.systemError) &&
           !widget.setupIssues.contains(SetupReadinessIssue.localNetwork) &&
           displayStatus == LanServerDisplayStatus.ready;
+      var notice = runtimeError;
+      if (!loading &&
+          notice.isEmpty &&
+          (widget.setupIssues.contains(SetupReadinessIssue.screenRecording) ||
+              widget.setupIssues.contains(SetupReadinessIssue.accessibility))) {
+        notice = t(
+          '已开启却仍提示？退出邻屏并从「应用程序」重新打开。如果仍有提示，请移除旧条目，再添加「应用程序」里的邻屏。',
+          'Already enabled? Quit and reopen NearPane from Applications. If this continues, remove the old entry and add NearPane from Applications.',
+        );
+      }
       String requirementStatus(bool complete) => loading
           ? t('检查中', 'Checking')
           : complete ? t('已就绪', 'Ready') : t('待配置', 'Needs setup');
@@ -264,7 +274,7 @@ class _LanServerInfoPanelState extends State<LanServerInfoPanel> {
             ? () => _showAddressList(context, addresses, port) : null,
         onIdentity: loading ? null : () => _showWorkspaceIdentity(info, fingerprint),
         onAdvanced: widget.onAdvanced,
-        notice: runtimeError,
+        notice: notice,
         requirements: [
           ...widget.setupRequirements,
           LocalAccessRequirement(
@@ -2023,13 +2033,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     super.build(context);
     final isIncomingOnly = bind.isIncomingOnly();
     if (!isIncomingOnly) {
+      final canHost = !bind.isOutgoingOnly();
+      final setupIssues = canHost
+          ? _setupReadinessIssues
+          : const <SetupReadinessIssue>[];
       return _buildBlock(
         child: LanWorkspacePage(
           onSettings: () => DesktopSettingPage.switch2page(DesktopSettingPage.tabKeys.first),
-          localPane: bind.isOutgoingOnly() ? null : LanServerInfoPanel(
+          localPane: !canHost ? null : LanServerInfoPanel(
             workspace: true,
-            setupIssues: _setupReadinessIssues,
-            setupRequirements: _localSetupRequirements,
+            setupIssues: setupIssues,
+            setupRequirements: _localSetupRequirements(setupIssues),
             onAdvanced: () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => const LocalHostPreferencesPage(),
             )),
@@ -2086,9 +2100,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  List<LocalAccessRequirement> get _localSetupRequirements {
+  List<LocalAccessRequirement> _localSetupRequirements(
+    List<SetupReadinessIssue> issues,
+  ) {
     String t(String zh, String en) => subnetText(context, zh, en);
-    final issues = _setupReadinessIssues;
     final displayed = <SetupReadinessIssue>[
       if (isMacOS) ...[
         SetupReadinessIssue.screenRecording,
@@ -2206,6 +2221,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         return translate('Install');
       case SetupReadinessIssue.screenRecording:
       case SetupReadinessIssue.accessibility:
+        return subnetText(context, '打开系统设置', 'Open System Settings');
       case SetupReadinessIssue.inputMonitoring:
       case SetupReadinessIssue.localNetwork:
         return translate('Configure');
@@ -2237,6 +2253,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     if (mounted) setState(() {});
   }
 
+  Future<bool> _openMacHostPermissionSettings(String pane) async {
+    try {
+      return await launchUrl(
+        Uri.parse('x-apple.systempreferences:com.apple.preference.security?$pane'),
+      );
+    } on PlatformException catch (error) {
+      debugPrint('Could not open macOS privacy settings: $error');
+      return false;
+    }
+  }
+
   Future<void> _performSetupIssueAction(SetupReadinessIssue issue) async {
     switch (issue) {
       case SetupReadinessIssue.applicationInstall:
@@ -2244,12 +2271,20 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         bind.mainGotoInstall();
         break;
       case SetupReadinessIssue.screenRecording:
-        bind.mainIsCanScreenRecording(prompt: true);
         watchIsCanScreenRecording = true;
+        if (!bind.mainIsCanScreenRecording(prompt: false) &&
+            !await _openMacHostPermissionSettings('Privacy_ScreenCapture') &&
+            mounted) {
+          bind.mainIsCanScreenRecording(prompt: true);
+        }
         break;
       case SetupReadinessIssue.accessibility:
-        bind.mainIsProcessTrusted(prompt: true);
         watchIsProcessTrust = true;
+        if (!bind.mainIsProcessTrusted(prompt: false) &&
+            !await _openMacHostPermissionSettings('Privacy_Accessibility') &&
+            mounted) {
+          bind.mainIsProcessTrusted(prompt: true);
+        }
         break;
       case SetupReadinessIssue.inputMonitoring:
         bind.mainIsCanInputMonitoring(prompt: true);
@@ -2455,20 +2490,14 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           "Permissions",
           "config_screen",
           "Configure",
-          () async {
-            bind.mainIsCanScreenRecording(prompt: true);
-            watchIsCanScreenRecording = true;
-          },
+          () => _performSetupIssueAction(SetupReadinessIssue.screenRecording),
         );
       } else if (!isOutgoingOnly && !bind.mainIsProcessTrusted(prompt: false)) {
         return buildInstallCard(
           "Permissions",
           "config_acc",
           "Configure",
-          () async {
-            bind.mainIsProcessTrusted(prompt: true);
-            watchIsProcessTrust = true;
-          },
+          () => _performSetupIssueAction(SetupReadinessIssue.accessibility),
         );
       } else if (!bind.isIncomingOnly() &&
           !bind.mainIsCanInputMonitoring(prompt: false)) {

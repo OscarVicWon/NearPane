@@ -21,6 +21,8 @@ Windows 和 macOS 的局域网远程桌面。两端运行同一个应用，可�
 
 「设置 → 关于」显示当前版本、开源致谢和更新入口。启动时默认检查 [本项目的公开 GitHub Releases](https://github.com/OscarVicWon/NearPane/releases)，也能手动检查。发现新版本时显示发布说明，并可在浏览器下载对应平台或便携包。退出托盘后再更新便携版，保留其 `userdata` 目录。
 
+Mac 更新时，请先从菜单栏退出邻屏，再把新版本拖到「应用程序」替换原来的邻屏。如果系统设置里已授权、应用里仍提示授权，请看 [macOS 权限恢复步骤](docs/macos-signing.md#恢复已安装版本的权限)。
+
 已有 SubnetDesk 安装的设备，首次使用邻屏需要安装本项目的发布包。邻屏使用独立的应用身份和配置目录。更新检查与远程会话分开，GitHub 不可达时仍可使用局域网控制。
 
 ## 开发与发布
@@ -44,7 +46,7 @@ git tag -a v2.1.2 -m "NearPane 2.1.2"
 git push origin main refs/tags/v2.1.2
 ```
 
-[发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建并收齐四个架构的安装包和校验值，再发布为 GitHub Release。新版本只需推送代码和版本标签。Windows Authenticode 与 Apple Developer ID 签名需要发布者的证书，可参照构建流程中的可选签名配置。
+[发布工作流](.github/workflows/flutter-tag.yml) 验证版本一致性，构建并收齐四个架构的安装包和校验值，再发布为 GitHub Release。可配置同一 Apple 团队的 [Developer ID 签名与公证](docs/macos-signing.md)，让 macOS 在常规更新中识别应用身份。
 
 ## 开源致谢
 

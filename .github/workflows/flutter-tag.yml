@@ -29,6 +29,29 @@ jobs:
           test "$GITHUB_REF_TYPE" = tag
           python3 scripts/nearpane_release.py check "$GITHUB_REF_NAME"
           printf 'version=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Check stable macOS signing configuration
+        env:
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          MACOS_NOTARIZE_JSON: ${{ secrets.MACOS_NOTARIZE_JSON }}
+          NEARPANE_MACOS_TEAM_ID: ${{ vars.NEARPANE_MACOS_TEAM_ID }}
+        run: |
+          if [[ -z "$MACOS_P12_BASE64$MACOS_P12_PASSWORD$MACOS_CODESIGN_IDENTITY$MACOS_NOTARIZE_JSON$NEARPANE_MACOS_TEAM_ID" ]]; then
+            echo '::notice::macOS will use ad hoc signing. See docs/macos-signing.md for permission behavior.'
+            exit 0
+          fi
+          for name in MACOS_P12_BASE64 MACOS_P12_PASSWORD MACOS_CODESIGN_IDENTITY MACOS_NOTARIZE_JSON NEARPANE_MACOS_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing $name. See docs/macos-signing.md."
+              missing=1
+            fi
+          done
+          [[ "${missing:-0}" == 0 ]]
+          if [[ ! "$NEARPANE_MACOS_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo '::error::NEARPANE_MACOS_TEAM_ID must be a 10-character Apple Team ID.'
+            exit 1
+          fi
 
   build:
     needs: validate
