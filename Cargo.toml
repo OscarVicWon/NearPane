@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk"
-version = "2.2.1"
+version = "2.3.0"
 authors = ["Codex & Oscar.W", "SubnetDesk contributors", "RustDesk contributors"]
 edition = "2021"
 build= "build.rs"
