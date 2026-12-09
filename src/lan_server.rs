@@ -52,6 +52,7 @@ pub struct LanServer;
 
 impl LanServer {
     pub fn restart() {
+        crate::web_trust::reset_sessions();
         RESTART_GENERATION.fetch_add(1, Ordering::SeqCst);
         set_runtime_status(RUNTIME_STATE_STARTING, String::new());
         log::info!("LAN server restart requested");
@@ -120,6 +121,7 @@ impl LanServer {
                     break;
                 }
             }
+            crate::web_trust::reset_sessions();
             if stop_tx.send(true).is_err() {
                 log::debug!("LAN listener stop receivers already closed");
             }

@@ -122,6 +122,27 @@ class _WebAccessState extends State<_WebAccess> {
     };
   }
 
+  String _accessResult(Object? result) => switch (result) {
+    'connected' => t('已连接', 'Connected'),
+    'approved_once' => t('仅允许本次', 'Allowed once'),
+    'approved_trusted' => t('允许并加入白名单', 'Approved and trusted'),
+    'declined' => t('已拒绝', 'Declined'),
+    'revoked' => t('已撤销白名单', 'Trust revoked'),
+    _ => t('接入记录', 'Browser activity'),
+  };
+
+  String _accessTime(Object? seconds) {
+    if (seconds is! int) return '';
+    final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    final localizations = MaterialLocalizations.of(context);
+    final date = localizations.formatShortDate(time);
+    final hour = localizations.formatTimeOfDay(
+      TimeOfDay.fromDateTime(time),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    return '$date $hour';
+  }
+
   @override
   Widget build(BuildContext context) {
     final enabled = _info?['web_access_enabled'] == true;
@@ -131,6 +152,7 @@ class _WebAccessState extends State<_WebAccess> {
         .whereType<String>();
     final pending = (trust['pending'] as List? ?? const []).whereType<Map>();
     final trusted = (trust['trusted'] as List? ?? const []).whereType<Map>();
+    final history = (trust['history'] as List? ?? const []).whereType<Map>();
     final certificate = _info?['web_ca_certificate_path'] as String? ?? '';
     final runtimeError = runtime['last_error'] as String? ?? '';
     final listening = enabled && runtime['state'] == 'listening';
@@ -205,6 +227,12 @@ class _WebAccessState extends State<_WebAccess> {
                         : () => _decide('allow', request['id'] as String),
                     child: Text(t('允许并加入白名单', 'Approve and trust')),
                   ),
+                  OutlinedButton(
+                    onPressed: _changing
+                        ? null
+                        : () => _decide('allow-once', request['id'] as String),
+                    child: Text(t('仅允许本次', 'Allow once')),
+                  ),
                   TextButton(
                     onPressed: _changing
                         ? null
@@ -232,6 +260,26 @@ class _WebAccessState extends State<_WebAccess> {
                   child: Text(t('撤销', 'Revoke')),
                 ),
               ),
+            const Divider(),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(t('最近的网页接入记录', 'Recent browser activity')),
+              children: [
+                if (history.isEmpty)
+                  Text(t('暂无接入记录。', 'No browser activity yet.')),
+                for (final event in history)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      "${event['name']} · ${_accessResult(event['result'])}",
+                    ),
+                    subtitle: Text(
+                      "${event['address']} · ${_accessTime(event['time'])}",
+                    ),
+                  ),
+              ],
+            ),
             if (_notice.isNotEmpty) Text(_notice),
             if (_error.isNotEmpty)
               SelectableText(

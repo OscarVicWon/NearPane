@@ -19,6 +19,7 @@
         <button id="connect" class="primary" type="submit" data-i18n="connect" disabled>连接此电脑</button>
       </form>
       <p id="status" aria-live="polite" data-i18n="initializing">正在初始化…</p>
+      <button id="cancel-reconnect" class="primary" type="button" data-i18n="cancelReconnect" hidden>取消重连</button>
       <aside id="trust-panel" class="trust" hidden>
         <strong data-i18n="firstTrust">首次访问需要信任本机证书</strong>
         <span data-i18n="trustHelp">请核对下方设备指纹，并将本机 CA 安装到受信任证书存储。</span>
@@ -31,6 +32,7 @@
         <span id="viewer-status" data-i18n="connected">已连接</span>
         <span id="connection-stats" class="stats"></span>
         <select id="display" aria-label="显示器" data-i18n-aria-label="display" hidden></select>
+        <button id="native-size" type="button" aria-pressed="false" data-i18n="nativeSize">原像素</button>
         <select id="quality" aria-label="画质" data-i18n-aria-label="quality">
           <option value="2" data-i18n="smooth">流畅</option>
           <option value="3" data-i18n="balanced" selected>均衡</option>
@@ -56,7 +58,10 @@
           <button type="button" data-key="ArrowRight" aria-label="Right">→</button>
         </div>
       </div>
-      <canvas id="screen" tabindex="0" aria-label="远程桌面" data-i18n-aria-label="screen"></canvas>
+      <div id="screen-viewport">
+        <canvas id="screen" tabindex="0" aria-label="远程桌面" data-i18n-aria-label="screen"></canvas>
+        <p id="native-size-help" data-i18n="nativeSizeHelp" hidden>双指拖动查看画面</p>
+      </div>
     </section>
     <script type="module" src="/app.js"></script>
   </body>

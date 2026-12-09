@@ -20,7 +20,8 @@ import {
 } from "./capabilities";
 import { mapCanvasPoint, mouseMask, normalizeFingerprint } from "./protocol";
 import { localizeDocument, translate, type TranslationKey } from "./i18n";
-import { TouchControls, type TouchAction } from "./touch";
+import { TouchControls, type TouchAction, type TouchPoint } from "./touch";
+import { nativeCanvasLayout } from "./viewport";
 import {
   closeVideoDecoder,
   decodeVideoBatch,
@@ -48,10 +49,12 @@ interface ServerInfo {
 interface Credentials {
   username: string;
   password: string;
+  token: string;
   identity: BrowserIdentity;
 }
 
 const MAX_PASSWORD_LENGTH = 256;
+const RECONNECT_WINDOW = 30_000;
 const encoder = new TextEncoder();
 const appleBrowser = navigator.vendor === "Apple Computer, Inc." || /iPad|iPhone/.test(navigator.userAgent);
 const locale = localizeDocument();
@@ -70,7 +73,11 @@ const usernameInput = requiredElement<HTMLInputElement>("username");
 const passwordInput = requiredElement<HTMLInputElement>("password");
 const connectButton = requiredElement<HTMLButtonElement>("connect");
 const disconnectButton = requiredElement<HTMLButtonElement>("disconnect");
+const cancelReconnectButton = requiredElement<HTMLButtonElement>("cancel-reconnect");
 const fullscreenButton = requiredElement<HTMLButtonElement>("fullscreen");
+const nativeSizeButton = requiredElement<HTMLButtonElement>("native-size");
+const nativeSizeHelp = requiredElement<HTMLElement>("native-size-help");
+const viewport = requiredElement<HTMLElement>("screen-viewport");
 const canvas = requiredElement<HTMLCanvasElement>("screen");
 const deviceName = requiredElement<HTMLElement>("device-name");
 const fingerprintElement = requiredElement<HTMLElement>("fingerprint");
@@ -91,6 +98,17 @@ let socket: WebSocket | undefined;
 let cryptoSession: LanCryptoSession | undefined;
 let secured = false;
 let authenticated = false;
+let connectionAttempt = 0;
+let preparingConnection = false;
+let resumeToken = "";
+let reconnectDeadline = 0;
+let reconnectTimer: number | undefined;
+let reconnectExpiry: number | undefined;
+let reconnectDelay = 500;
+let resumeDisplay: number | undefined;
+let lastHostMessageAt = 0;
+let nativeSize = false;
+let viewportOffset: TouchPoint = { x: 0, y: 0 };
 let remoteDisplay: DisplayInfo | undefined;
 let peerInfo: PeerInfo | undefined;
 let decoder: VideoDecoder | undefined;
@@ -115,12 +133,15 @@ function setStatus(message: string, error = false): void {
   statusElement.dataset.error = error ? "true" : "false";
 }
 
-function resetConnection(message = t("disconnected")): void {
+function resetConnection(message: string, reconnecting = false): void {
+  connectionAttempt += 1;
+  preparingConnection = false;
   secured = false;
   authenticated = false;
   touch.cancel();
   cryptoSession = undefined;
-  connectButton.disabled = false;
+  connectButton.disabled = reconnecting;
+  cancelReconnectButton.hidden = !reconnecting;
   socket = undefined;
   closeVideoDecoder(decoder);
   decoder = undefined;
@@ -135,6 +156,7 @@ function resetConnection(message = t("disconnected")): void {
   activePointerButton = 0;
   if (pointerAnimationFrame !== undefined) cancelAnimationFrame(pointerAnimationFrame);
   pointerAnimationFrame = undefined;
+  lastHostMessageAt = 0;
   renderedFrames = 0;
   displayedFps = 0;
   lastFrameRenderedAt = 0;
@@ -145,14 +167,98 @@ function resetConnection(message = t("disconnected")): void {
   viewerPanel.hidden = true;
   connectPanel.hidden = false;
   viewerStatus.textContent = "";
+  if (!reconnecting) {
+    nativeSize = false;
+    viewportOffset = { x: 0, y: 0 };
+    updateViewport();
+  }
   setStatus(message);
 }
 
-function closeConnection(message = t("disconnected")): void {
+function stopReconnect(): void {
+  window.clearTimeout(reconnectTimer);
+  window.clearTimeout(reconnectExpiry);
+  reconnectTimer = reconnectExpiry = undefined;
+  reconnectDeadline = 0;
+  reconnectDelay = 500;
+  resumeDisplay = undefined;
+  cancelReconnectButton.hidden = true;
+}
+
+function closeConnection(message = t("disconnected"), error = false, announce = false): void {
+  stopReconnect();
+  resumeToken = "";
   const active = socket;
+  if (announce && secured && active?.readyState === WebSocket.OPEN) {
+    send(Message.create({ misc: { close_reason: "Browser disconnected" } }));
+  }
   socket = undefined;
   if (active && active.readyState < WebSocket.CLOSING) active.close(1000, "client closed");
   resetConnection(message);
+  setStatus(message, error);
+}
+
+function expireReconnect(): void {
+  closeConnection(t("reconnectExpired"), true, true);
+}
+
+function scheduleReconnect(delay: number): void {
+  if (!reconnectDeadline || socket || preparingConnection) return;
+  if (Date.now() >= reconnectDeadline) {
+    expireReconnect();
+    return;
+  }
+  window.clearTimeout(reconnectTimer);
+  if (document.hidden || !navigator.onLine) return;
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = undefined;
+    if (Date.now() >= reconnectDeadline) {
+      expireReconnect();
+    } else {
+      startConnection("", "", resumeToken);
+    }
+  }, delay);
+}
+
+function beginReconnect(): void {
+  const active = socket;
+  const first = reconnectDeadline === 0;
+  if (first) {
+    const display = Number(displaySelect.value);
+    resumeDisplay = peerInfo?.displays[display] ? display : undefined;
+    reconnectDeadline = Date.now() + RECONNECT_WINDOW;
+    reconnectExpiry = window.setTimeout(expireReconnect, RECONNECT_WINDOW);
+  }
+  resetConnection(t("reconnecting"), true);
+  if (active && active.readyState < WebSocket.CLOSING) active.close(1000, "transport replaced");
+  scheduleReconnect(first ? 0 : reconnectDelay);
+  if (!first) reconnectDelay = Math.min(4_000, reconnectDelay * 2);
+}
+
+function updateViewport(): void {
+  nativeSizeButton.setAttribute("aria-pressed", String(nativeSize));
+  canvas.dataset.native = String(nativeSize);
+  if (!nativeSize || !remoteDisplay) {
+    canvas.style.width = canvas.style.height = canvas.style.left = canvas.style.top = "";
+    nativeSizeHelp.hidden = true;
+    return;
+  }
+  const bounds = viewport.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const layout = nativeCanvasLayout(bounds.width, bounds.height, remoteDisplay.width,
+    remoteDisplay.height, window.devicePixelRatio, viewportOffset);
+  viewportOffset = layout.offset;
+  canvas.style.width = `${layout.width}px`;
+  canvas.style.height = `${layout.height}px`;
+  canvas.style.left = `${layout.left}px`;
+  canvas.style.top = `${layout.top}px`;
+  nativeSizeHelp.hidden = navigator.maxTouchPoints === 0 ||
+    (layout.width <= bounds.width && layout.height <= bounds.height);
+}
+
+function panViewport(x: number, y: number): void {
+  viewportOffset = { x: viewportOffset.x + x, y: viewportOffset.y + y };
+  updateViewport();
 }
 
 function sendRaw(payload: Uint8Array): void {
@@ -203,7 +309,7 @@ for (let index = 1; index <= 12; index += 1) {
 }
 
 function sendKey(event: KeyboardEvent, release = false): void {
-  if (!authenticated || serverInfo.permission_profile === "view-only") return;
+  if (!canControl()) return;
   const controlKey = controlKeys[event.key];
   if (release && controlKey === undefined) return;
   const keyEvent: Partial<KeyEvent> = {
@@ -224,7 +330,7 @@ function sendKey(event: KeyboardEvent, release = false): void {
 }
 
 function sendText(value: string): void {
-  if (!authenticated || serverInfo.permission_profile === "view-only" || !value) return;
+  if (!canControl() || !value) return;
   for (const character of Array.from(value)) {
     const codePoint = character.codePointAt(0);
     if (codePoint === undefined) continue;
@@ -258,7 +364,8 @@ function canvasCoordinates(event: Pick<PointerSample, "clientX" | "clientY">): {
 }
 
 function sendMouse(event: PointerSample, type: number): void {
-  if (!authenticated || serverInfo.permission_profile === "view-only") return;
+  if (!canControl()) return;
+  if (type !== 2 && displaySelect.value !== String(peerInfo?.current_display)) return;
   const point = canvasCoordinates(event);
   send(
     Message.create({
@@ -273,7 +380,8 @@ function sendMouse(event: PointerSample, type: number): void {
 }
 
 function canControl(): boolean {
-  return authenticated && serverInfo.permission_profile !== "view-only";
+  return authenticated && socket?.readyState === WebSocket.OPEN &&
+    serverInfo.permission_profile !== "view-only";
 }
 
 function sendScroll(x: number, y: number, modifiers: ControlKey[], trackpad = false): void {
@@ -284,7 +392,8 @@ function sendScroll(x: number, y: number, modifiers: ControlKey[], trackpad = fa
 
 function sendTouch(action: TouchAction): void {
   if (action.type === "wheel") {
-    sendScroll(action.x, action.y, [], appleBrowser && peerInfo?.platform === "Mac OS");
+    if (nativeSize) panViewport(action.x, action.y);
+    else sendScroll(action.x, action.y, [], appleBrowser && peerInfo?.platform === "Mac OS");
     return;
   }
   const sample = {
@@ -422,6 +531,10 @@ function videoFrameTransferables(frame: NonNullable<Message["video_frame"]>): Tr
 function configureDecoder(peer: PeerInfo, recovering = false): void {
   if (!selectedCodec) throw new Error(t("noCodec"));
   const codec = selectedCodec;
+  if (peerInfo && peerInfo.current_display !== peer.current_display) {
+    touch.cancel();
+    viewportOffset = { x: 0, y: 0 };
+  }
   peerInfo = peer;
   const display = peer.displays[peer.current_display] ?? peer.displays[0];
   if (!display) throw new Error(t("noDisplay"));
@@ -430,6 +543,7 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
     firstDecoderError = "";
   }
   remoteDisplay = display;
+  updateViewport();
   if (!canvasTransferred) {
     canvas.width = display.width;
     canvas.height = display.height;
@@ -486,7 +600,7 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
   viewerStatus.textContent = `${peer.hostname || serverInfo.device_name} · ${display.width}×${display.height}`;
 }
 
-function authenticate({ username, password, identity }: Credentials): void {
+function authenticate({ username, password, token, identity }: Credentials): void {
   if (!selectedCodec || !cryptoSession) throw new Error(t("noCodec"));
   const prefer =
     selectedCodec.protocol === "h264"
@@ -514,6 +628,7 @@ function authenticate({ username, password, identity }: Credentials): void {
             credential_revision_hint: 0n,
             web_public_key: identity.publicKey,
             web_connection_proof: cryptoSession.proveBrowserIdentity(identity),
+            web_resume_token: token,
           },
           option: {
             disable_audio: OptionMessage_BoolOption.Yes,
@@ -534,22 +649,24 @@ function authenticate({ username, password, identity }: Credentials): void {
   }
 }
 
-async function handleMessage(payload: Uint8Array, credentials: Credentials): Promise<void> {
+async function handleMessage(payload: Uint8Array, credentials: Credentials, attempt: number): Promise<void> {
   if (!cryptoSession) throw new Error("连接状态无效");
   if (!secured) {
     const message = Message.decode(payload);
     if (!message.lan_server_hello) throw new Error("服务器没有返回 LAN 安全握手");
     const result = await cryptoSession.acceptServerHello(message.lan_server_hello);
+    if (attempt !== connectionAttempt) return;
     if (normalizeFingerprint(result.fingerprint) !== normalizeFingerprint(serverInfo.fingerprint)) {
       throw new Error("网页公布的设备指纹与握手签名不一致");
     }
     sendRaw(result.keyMessage);
     secured = true;
-    setStatus(t("secureChannel"));
+    if (!reconnectDeadline) setStatus(t("secureChannel"));
     try {
       authenticate(credentials);
     } finally {
       credentials.password = "";
+      credentials.token = "";
       credentials.identity.privateKey.fill(0);
     }
     return;
@@ -566,18 +683,48 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials): Pro
       const retry = message.login_response.retry_after_seconds;
       const error = message.login_response.error;
       const detail = error === "Username or password is incorrect" ? t("invalidCredentials")
-        : error === "Browser request was declined or expired on the host" ? t("approvalExpired") : error;
+        : error === "Browser request was declined or expired on the host" ? t("approvalExpired")
+        : error === "Browser session can no longer be resumed" ? t("reconnectExpired") : error;
       throw new Error(`${detail}${retry ? ` (${retry}s)` : ""}`);
     }
     if (!message.login_response.peer_info) throw new Error("服务器没有返回桌面信息");
+    if (reconnectDeadline && Date.now() >= reconnectDeadline) {
+      expireReconnect();
+      return;
+    }
+    const displayToRestore = resumeDisplay;
+    stopReconnect();
+    const token = message.login_response.web_resume_token;
+    resumeToken = /^[0-9a-f]{64}$/.test(token) ? token : "";
     configureDecoder(message.login_response.peer_info);
     authenticated = true;
     connectPanel.hidden = true;
     viewerPanel.hidden = false;
+    updateViewport();
+    if (displayToRestore !== undefined && displayToRestore !== peerInfo?.current_display) {
+      requestDisplay(displayToRestore);
+    }
+    sendQuality();
     canvas.focus();
     setStatus(t("connected"));
   }
   if (message.peer_info) configureDecoder(message.peer_info);
+  const displayChange = message.misc?.switch_display;
+  if (displayChange && peerInfo && displayChange.width > 0 && displayChange.height > 0) {
+    const displays = [...peerInfo.displays];
+    const display = displays[displayChange.display];
+    if (display) {
+      displays[displayChange.display] = {
+        ...display,
+        x: displayChange.x,
+        y: displayChange.y,
+        width: displayChange.width,
+        height: displayChange.height,
+        cursor_embedded: displayChange.cursor_embedded,
+      };
+      configureDecoder({ ...peerInfo, displays, current_display: displayChange.display });
+    }
+  }
   if (message.video_frame) {
     const incoming = videoCodec(message.video_frame);
     if (!incoming) throw new Error(t("codecUnsupported"));
@@ -615,11 +762,20 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials): Pro
   if (message.message_box?.text) viewerStatus.textContent = message.message_box.text;
 }
 
-async function connect(username: string, password: string): Promise<void> {
+function startConnection(username: string, password: string, token = ""): void {
+  const attempt = ++connectionAttempt;
+  preparingConnection = true;
+  void connect(username, password, token, attempt).catch((error: unknown) => {
+    if (attempt !== connectionAttempt) return;
+    closeConnection(error instanceof Error ? error.message : t("connectionFailed"), true);
+  });
+}
+
+async function connect(username: string, password: string, token: string, attempt: number): Promise<void> {
   if (!("VideoDecoder" in window) || !("EncodedVideoChunk" in window)) {
     throw new Error(t("webCodecsUnsupported"));
   }
-  supportedCodecs = await supportedVideoCodecs(async (codec) => {
+  const codecs = await supportedVideoCodecs(async (codec) => {
     try {
       const result = await VideoDecoder.isConfigSupported({
         codec,
@@ -632,8 +788,8 @@ async function connect(username: string, password: string): Promise<void> {
       return false;
     }
   }, appleBrowser);
-  selectedCodec = supportedCodecs[0];
-  if (!selectedCodec) {
+  if (attempt !== connectionAttempt) return;
+  if (!codecs.length) {
     throw new Error(t("codecUnsupported"));
   }
   let identity: BrowserIdentity;
@@ -642,44 +798,58 @@ async function connect(username: string, password: string): Promise<void> {
   } catch {
     throw new Error(t("identityStorageUnavailable"));
   }
-  cryptoSession = await LanCryptoSession.create();
+  if (attempt !== connectionAttempt) {
+    identity.privateKey.fill(0);
+    return;
+  }
+  const session = await LanCryptoSession.create();
+  if (attempt !== connectionAttempt) {
+    identity.privateKey.fill(0);
+    return;
+  }
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const nextSocket = new WebSocket(`${scheme}//${location.host}/ws`);
-  const credentials: Credentials = { username, password, identity };
+  const credentials: Credentials = { username, password, token, identity };
   let receiveQueue = Promise.resolve();
+  let networkFailed = false;
+  preparingConnection = false;
+  supportedCodecs = codecs;
+  selectedCodec = codecs[0];
+  cryptoSession = session;
   nextSocket.binaryType = "arraybuffer";
   socket = nextSocket;
 
   nextSocket.addEventListener("open", () => {
     if (socket !== nextSocket || !cryptoSession) return;
-    setStatus(t("verifyingIdentity"));
+    if (!reconnectDeadline) setStatus(t("verifyingIdentity"));
     sendRaw(cryptoSession.clientHello());
   });
   nextSocket.addEventListener("message", (event) => {
     if (socket !== nextSocket || !(event.data instanceof ArrayBuffer)) return;
+    lastHostMessageAt = Date.now();
     receiveQueue = receiveQueue
       .then(() => {
-        if (socket === nextSocket) return handleMessage(new Uint8Array(event.data), credentials);
+        if (socket === nextSocket) return handleMessage(new Uint8Array(event.data), credentials, attempt);
       })
       .catch((error: unknown) => {
         if (socket !== nextSocket) return;
-        closeConnection(error instanceof Error ? error.message : t("connectionFailed"));
-        statusElement.dataset.error = "true";
+        closeConnection(error instanceof Error ? error.message : t("connectionFailed"), true);
       });
   });
   nextSocket.addEventListener("error", () => {
-    credentials.password = "";
-    credentials.identity.privateKey.fill(0);
-    if (socket === nextSocket) {
-      closeConnection(t("networkFailed"));
-      statusElement.dataset.error = "true";
-    }
+    networkFailed = true;
   });
-  nextSocket.addEventListener("close", () => {
+  nextSocket.addEventListener("close", (event) => {
     credentials.password = "";
+    credentials.token = "";
     credentials.identity.privateKey.fill(0);
     if (socket === nextSocket) {
-      resetConnection(authenticated ? t("remoteDisconnected") : t("connectionClosed"));
+      if (resumeToken && event.code !== 1000) {
+        beginReconnect();
+      } else {
+        closeConnection(authenticated ? t("remoteDisconnected")
+          : networkFailed ? t("networkFailed") : t("connectionClosed"), networkFailed);
+      }
     }
   });
 }
@@ -699,13 +869,28 @@ loginForm.addEventListener("submit", (event) => {
   connectButton.disabled = true;
   setStatus(t("connecting"));
   passwordInput.value = "";
-  void connect(username, password).catch((error: unknown) => {
-    resetConnection(error instanceof Error ? error.message : t("connectionFailed"));
-    statusElement.dataset.error = "true";
-  });
+  startConnection(username, password);
 });
 
-disconnectButton.addEventListener("click", () => closeConnection());
+disconnectButton.addEventListener("click", () => closeConnection(t("disconnected"), false, true));
+cancelReconnectButton.addEventListener("click", () => closeConnection());
+window.addEventListener("pagehide", () => closeConnection(t("disconnected"), false, true));
+window.addEventListener("online", () => scheduleReconnect(0));
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    if (reconnectDeadline && Date.now() >= reconnectDeadline) expireReconnect();
+    else if (authenticated && resumeToken && Date.now() - lastHostMessageAt > 5_000) beginReconnect();
+    else scheduleReconnect(0);
+  }
+});
+nativeSizeButton.addEventListener("click", () => {
+  touch.cancel();
+  nativeSize = !nativeSize;
+  viewportOffset = { x: 0, y: 0 };
+  updateViewport();
+  canvas.focus({ preventScroll: true });
+});
+new ResizeObserver(updateViewport).observe(viewport);
 fullscreenButton.hidden = !document.fullscreenEnabled;
 fullscreenButton.addEventListener("click", () => {
   const fullscreen = document.fullscreenElement ? document.exitFullscreen() : viewerPanel.requestFullscreen();
@@ -740,7 +925,7 @@ canvas.addEventListener("pointercancel", (event) => {
 });
 for (const phase of ["start", "move", "end", "cancel"] as const) {
   canvas.addEventListener(`touch${phase}`, (event: TouchEvent) => {
-    if (!canControl()) return;
+    if (!canControl() && !(authenticated && nativeSize)) return;
     event.preventDefault();
     touch.update(Array.from(event.targetTouches, (point) => ({ x: point.clientX, y: point.clientY })), phase);
   }, { passive: false });
@@ -749,9 +934,10 @@ window.addEventListener("blur", () => touch.cancel());
 canvas.addEventListener(
   "wheel",
   (event) => {
-    if (!authenticated || serverInfo.permission_profile === "view-only") return;
+    if (!authenticated || (!nativeSize && !canControl())) return;
     event.preventDefault();
-    sendScroll(event.deltaX, event.deltaY, currentModifiers(event));
+    if (nativeSize) panViewport(event.deltaX, event.deltaY);
+    else sendScroll(event.deltaX, event.deltaY, currentModifiers(event));
   },
   { passive: false },
 );
@@ -783,28 +969,20 @@ textInput.addEventListener("keydown", (event) => {
     sendTextButton.click();
   }
 });
-displaySelect.addEventListener("change", () => {
-  const display = peerInfo?.displays[Number(displaySelect.value)];
-  if (!display) return;
-  send(
-    Message.create({
-      misc: {
-        switch_display: {
-          display: Number(displaySelect.value),
-          x: display.x,
-          y: display.y,
-          width: display.width,
-          height: display.height,
-          cursor_embedded: false,
-        },
-      },
-    }),
-  );
-});
-qualitySelect.addEventListener("change", () => {
+function requestDisplay(display: number): void {
+  if (!authenticated || socket?.readyState !== WebSocket.OPEN || !peerInfo?.displays[display]) return;
+  touch.cancel();
+  displaySelect.value = String(display);
+  send(Message.create({ misc: { switch_display: { display } } }));
+}
+displaySelect.addEventListener("change", () => requestDisplay(Number(displaySelect.value)));
+
+function sendQuality(): void {
+  if (!authenticated || socket?.readyState !== WebSocket.OPEN) return;
   const quality = Number(qualitySelect.value) as ImageQuality;
   send(Message.create({ misc: { option: { image_quality: quality } } }));
-});
+}
+qualitySelect.addEventListener("change", sendQuality);
 void fetch("/api/info", { cache: "no-store", credentials: "same-origin" })
   .then(async (response) => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);

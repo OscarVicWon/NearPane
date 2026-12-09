@@ -850,6 +850,8 @@ export interface LanLoginRequest {
   credential_revision_hint: bigint;
   web_public_key: Uint8Array;
   web_connection_proof: Uint8Array;
+  /** Page-local credential used after an interrupted web session. */
+  web_resume_token: string;
 }
 
 export interface LoginRequest {
@@ -942,6 +944,7 @@ export interface LoginResponse {
   retry_after_seconds: number;
   /** Display this code while the host is deciding whether to trust a browser. */
   web_approval_code: string;
+  web_resume_token: string;
 }
 
 export interface TouchScaleUpdate {
@@ -3209,6 +3212,7 @@ function createBaseLanLoginRequest(): LanLoginRequest {
     credential_revision_hint: 0n,
     web_public_key: new Uint8Array(0),
     web_connection_proof: new Uint8Array(0),
+    web_resume_token: "",
   };
 }
 
@@ -3233,6 +3237,9 @@ export const LanLoginRequest: MessageFns<LanLoginRequest> = {
     }
     if (message.web_connection_proof.length !== 0) {
       writer.uint32(42).bytes(message.web_connection_proof);
+    }
+    if (message.web_resume_token !== "") {
+      writer.uint32(50).string(message.web_resume_token);
     }
     return writer;
   },
@@ -3284,6 +3291,14 @@ export const LanLoginRequest: MessageFns<LanLoginRequest> = {
           message.web_connection_proof = reader.bytes();
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.web_resume_token = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3302,6 +3317,7 @@ export const LanLoginRequest: MessageFns<LanLoginRequest> = {
       web_connection_proof: isSet(object.web_connection_proof)
         ? bytesFromBase64(object.web_connection_proof)
         : new Uint8Array(0),
+      web_resume_token: isSet(object.web_resume_token) ? globalThis.String(object.web_resume_token) : "",
     };
   },
 
@@ -3322,6 +3338,9 @@ export const LanLoginRequest: MessageFns<LanLoginRequest> = {
     if (message.web_connection_proof.length !== 0) {
       obj.web_connection_proof = base64FromBytes(message.web_connection_proof);
     }
+    if (message.web_resume_token !== "") {
+      obj.web_resume_token = message.web_resume_token;
+    }
     return obj;
   },
 
@@ -3335,6 +3354,7 @@ export const LanLoginRequest: MessageFns<LanLoginRequest> = {
     message.credential_revision_hint = object.credential_revision_hint ?? 0n;
     message.web_public_key = object.web_public_key ?? new Uint8Array(0);
     message.web_connection_proof = object.web_connection_proof ?? new Uint8Array(0);
+    message.web_resume_token = object.web_resume_token ?? "";
     return message;
   },
 };
@@ -4566,6 +4586,7 @@ function createBaseLoginResponse(): LoginResponse {
     enable_trusted_devices: false,
     retry_after_seconds: 0,
     web_approval_code: "",
+    web_resume_token: "",
   };
 }
 
@@ -4585,6 +4606,9 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     }
     if (message.web_approval_code !== "") {
       writer.uint32(42).string(message.web_approval_code);
+    }
+    if (message.web_resume_token !== "") {
+      writer.uint32(50).string(message.web_resume_token);
     }
     return writer;
   },
@@ -4636,6 +4660,14 @@ export const LoginResponse: MessageFns<LoginResponse> = {
           message.web_approval_code = reader.string();
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.web_resume_token = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4654,6 +4686,7 @@ export const LoginResponse: MessageFns<LoginResponse> = {
         : false,
       retry_after_seconds: isSet(object.retry_after_seconds) ? globalThis.Number(object.retry_after_seconds) : 0,
       web_approval_code: isSet(object.web_approval_code) ? globalThis.String(object.web_approval_code) : "",
+      web_resume_token: isSet(object.web_resume_token) ? globalThis.String(object.web_resume_token) : "",
     };
   },
 
@@ -4674,6 +4707,9 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     if (message.web_approval_code !== "") {
       obj.web_approval_code = message.web_approval_code;
     }
+    if (message.web_resume_token !== "") {
+      obj.web_resume_token = message.web_resume_token;
+    }
     return obj;
   },
 
@@ -4689,6 +4725,7 @@ export const LoginResponse: MessageFns<LoginResponse> = {
     message.enable_trusted_devices = object.enable_trusted_devices ?? false;
     message.retry_after_seconds = object.retry_after_seconds ?? 0;
     message.web_approval_code = object.web_approval_code ?? "";
+    message.web_resume_token = object.web_resume_token ?? "";
     return message;
   },
 };

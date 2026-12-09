@@ -27,7 +27,11 @@ button:disabled { opacity: .55; cursor: wait; }
 .text-entry button { flex: 0 0 auto; }
 .keys { flex-wrap: wrap; }
 .keys button { min-width: 44px; }
-#screen { grid-row: 3; display: block; min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; outline: none; cursor: default; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#screen-viewport { grid-row: 3; position: relative; overflow: hidden; }
+#screen { display: block; min-width: 0; min-height: 0; width: 100%; height: 100%; object-fit: contain; outline: none; cursor: default; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#screen[data-native="true"] { position: absolute; }
+#native-size[aria-pressed="true"] { background: #185dac; }
+#native-size-help { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); margin: 0; padding: 3px 9px; border-radius: 6px; background: #0c1421d9; pointer-events: none; font-size: 12px; white-space: nowrap; }
 #screen[data-view-only="true"] { cursor: not-allowed; }
 @media (pointer: coarse) {
   .toolbar button, .toolbar select, .keys button { min-height: 44px; }

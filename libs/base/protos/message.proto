@@ -87,6 +87,8 @@ message LanLoginRequest {
   uint64 credential_revision_hint = 3;
   bytes web_public_key = 4;
   bytes web_connection_proof = 5;
+  // Page-local credential used after an interrupted web session.
+  string web_resume_token = 6;
 }
 
 message LoginRequest {
@@ -176,6 +178,7 @@ message LoginResponse {
   uint32 retry_after_seconds = 4;
   // Display this code while the host is deciding whether to trust a browser.
   string web_approval_code = 5;
+  string web_resume_token = 6;
 }
 
 message TouchScaleUpdate {

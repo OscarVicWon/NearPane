@@ -312,7 +312,7 @@ pub struct Connection {
     authorized: bool,
     web_client: bool,
     web_challenge: Option<[u8; 32]>,
-    web_browser: Option<crate::web_trust::TrustedBrowser>,
+    web_session: Option<crate::web_trust::BrowserSession>,
     keyboard: bool,
     clipboard: bool,
     audio: bool,
@@ -500,7 +500,7 @@ impl Connection {
             authorized: false,
             web_client: meta.web_client,
             web_challenge: meta.web_challenge,
-            web_browser: None,
+            web_session: None,
             keyboard: true,
             clipboard: true,
             audio: true,
@@ -872,9 +872,9 @@ impl Connection {
                     }
                 },
                 _ = second_timer.tick() => {
-                    if conn.web_browser.as_ref().is_some_and(|browser| !crate::web_trust::is_trusted(browser)) {
-                        conn.send_close_reason_no_retry("Browser trust was revoked").await;
-                        conn.on_close("browser trust revoked", true).await;
+                    if conn.web_session.as_ref().is_some_and(|session| !session.is_current(false)) {
+                        conn.send_close_reason_no_retry("Browser session ended").await;
+                        conn.on_close("browser session ended", true).await;
                         break;
                     }
                     if conn.authorized
@@ -1550,6 +1550,16 @@ impl Connection {
             }
             self.on_remote_authorized();
         }
+        if let Some(session) = self.web_session.as_ref() {
+            if !session.is_current(true) {
+                return false;
+            }
+            if res.has_peer_info() {
+                res.web_resume_token.clone_from(&session.token);
+            } else {
+                session.end();
+            }
+        }
         let mut msg_out = Message::new();
         msg_out.set_login_response(res);
         self.send(msg_out).await;
@@ -1889,8 +1899,8 @@ impl Connection {
             web_trust::admit(id, &name, address, revision)
         })
         .await;
-        let browser = match admission {
-            Ok(Ok(Admission::Trusted(browser))) => Some(browser),
+        let approval = match admission {
+            Ok(Ok(Admission::Trusted(approval))) => Some(approval),
             Ok(Ok(Admission::Pending(mut request))) => {
                 let mut message = Message::new();
                 let mut response = LoginResponse::new();
@@ -1920,12 +1930,28 @@ impl Connection {
             self.send_login_error("Access credentials changed during browser approval").await;
             return false;
         }
-        self.web_browser = browser.filter(web_trust::is_trusted);
-        if self.web_browser.is_none() {
+        let Some(approval) = approval else {
             self.send_login_error("Browser request was declined or expired on the host").await;
             return false;
+        };
+        let owner = self.inner.id();
+        match tokio::task::spawn_blocking(move || web_trust::begin_session(approval, owner, revision))
+            .await
+        {
+            Ok(Ok(session)) => {
+                self.web_session = Some(session);
+                true
+            }
+            Ok(Err(err)) => {
+                self.send_login_error(err).await;
+                false
+            }
+            Err(err) => {
+                log::error!("Web browser session task failed: {err}");
+                self.send_login_error("Browser session is unavailable").await;
+                false
+            }
         }
-        true
     }
 
     async fn handle_lan_login_request(&mut self, lr: &LoginRequest) -> bool {
@@ -1960,6 +1986,38 @@ impl Connection {
         } else {
             None
         };
+        let revision = Config::get_credential_revision();
+        if let Some(id) = browser_id.as_deref().filter(|_| !login.web_resume_token.is_empty()) {
+            if !login.access_password.is_empty() {
+                self.send_login_error(crate::web_trust::RESUME_REJECTED).await;
+                return false;
+            }
+            self.web_session = crate::web_trust::resume_session(
+                id,
+                &login.web_resume_token,
+                self.inner.id(),
+                revision,
+            );
+            if self.web_session.is_none() {
+                self.send_login_error(crate::web_trust::RESUME_REJECTED).await;
+                return false;
+            }
+        } else if !self.verify_lan_login(&login.access_username, &login.access_password).await {
+            return true;
+        } else if let Some(id) = browser_id {
+            if !self.authorize_web_browser(id, &lr.my_name, revision).await {
+                return false;
+            }
+        }
+        self.credential_revision_at_auth = if is_web_client {
+            revision
+        } else {
+            Config::get_credential_revision()
+        };
+        self.finish_lan_login(lr).await
+    }
+
+    async fn verify_lan_login(&mut self, username: &str, password: &[u8]) -> bool {
         let failure_keys = self.lan_auth_failure_keys();
         let retry_after = lan_auth_retry_after(&failure_keys);
         if retry_after > 0 {
@@ -1968,19 +2026,18 @@ impl Connection {
                 retry_after,
             )
             .await;
-            return true;
+            return false;
         }
         let permit = match try_acquire_lan_auth_gate() {
             Ok(permit) => permit,
             Err(_) => {
                 self.send_login_error_with_retry("Authentication is busy; retry shortly", 1)
                     .await;
-                return true;
+                return false;
             }
         };
-        let revision = Config::get_credential_revision();
-        let username = login.access_username.clone();
-        let mut password = login.access_password.to_vec();
+        let username = username.to_owned();
+        let mut password = password.to_vec();
         let verified = match tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let result = Config::verify_lan_credentials(&username, &password).unwrap_or(false);
@@ -2002,19 +2059,14 @@ impl Connection {
                 retry_after,
             )
             .await;
-            return true;
+            return false;
         }
         clear_lan_auth_source(&self.ip);
-        if let Some(id) = browser_id {
-            if !self.authorize_web_browser(id, &lr.my_name, revision).await {
-                return false;
-            }
-        }
-        self.credential_revision_at_auth = if is_web_client {
-            revision
-        } else {
-            Config::get_credential_revision()
-        };
+        true
+    }
+
+    async fn finish_lan_login(&mut self, lr: &LoginRequest) -> bool {
+        let is_web_client = self.web_client;
         self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::LanCredential);
         if let Some(permissions) = web_permission_set_for_transport(
             is_web_client,
@@ -2164,6 +2216,12 @@ impl Connection {
 
     async fn handle_login_request_without_validation(&mut self, lr: &LoginRequest) {
         self.lr = lr.clone();
+        if self.web_client {
+            if let Some(login) = self.lr.lan_login.as_mut() {
+                login.access_password.zeroize();
+                login.web_resume_token.zeroize();
+            }
+        }
         self.peer_argb = crate::str2color(&format!("{}{}", &lr.my_id, &lr.my_platform), 0xff);
         if let Some(o) = lr.option.as_ref() {
             self.options_in_login = Some(o.clone());
@@ -2200,9 +2258,16 @@ impl Connection {
     }
 
     async fn on_message(&mut self, msg: Message) -> bool {
+        if self.web_session.as_ref().is_some_and(|session| !session.is_current(true)) {
+            self.send_close_reason_no_retry("Browser session ended").await;
+            return false;
+        }
         if let Some(message::Union::Misc(misc)) = &msg.union {
             // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
             if let Some(misc::Union::CloseReason(s)) = &misc.union {
+                if let Some(session) = self.web_session.as_ref() {
+                    session.end();
+                }
                 log::info!("receive close reason: {}", s);
                 self.on_close("Peer close", true).await;
                 raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
@@ -4245,6 +4310,9 @@ impl Connection {
 
     // The `reason` should be consistent with `check_if_retry` if not empty
     async fn send_close_reason_no_retry(&mut self, reason: &str) {
+        if let Some(session) = self.web_session.as_ref() {
+            session.end();
+        }
         let mut misc = Misc::new();
         if reason.is_empty() {
             misc.set_close_reason("Closed manually by the peer".to_string());
@@ -4670,7 +4738,11 @@ impl Connection {
     #[inline]
     fn session_key(&self) -> SessionKey {
         SessionKey {
-            peer_id: self.lr.my_id.clone(),
+            peer_id: self
+                .web_session
+                .as_ref()
+                .map(|session| session.logical_id().to_owned())
+                .unwrap_or_else(|| self.lr.my_id.clone()),
             name: self.lr.my_name.clone(),
             session_id: self.lr.session_id,
         }
