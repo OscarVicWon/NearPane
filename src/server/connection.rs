@@ -1554,7 +1554,7 @@ impl Connection {
             if !session.is_current(true) {
                 return false;
             }
-            if res.has_peer_info() {
+            if matches!(res.union.as_ref(), Some(login_response::Union::PeerInfo(_))) {
                 res.web_resume_token.clone_from(&session.token);
             } else {
                 session.end();
@@ -2218,7 +2218,7 @@ impl Connection {
         self.lr = lr.clone();
         if self.web_client {
             if let Some(login) = self.lr.lan_login.as_mut() {
-                login.access_password.zeroize();
+                login.access_password = Default::default();
                 login.web_resume_token.zeroize();
             }
         }
