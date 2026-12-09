@@ -112,7 +112,7 @@ pub async fn client_handshake(stream: &mut Stream) -> ResultType<LanPeerIdentity
     })
 }
 
-pub async fn server_handshake(stream: &mut Stream) -> ResultType<()> {
+pub async fn server_handshake(stream: &mut Stream) -> ResultType<[u8; 32]> {
     let (secret_key, public_key) = Config::get_key_pair();
     if secret_key.len() != sign::SECRETKEYBYTES || public_key.len() != sign::PUBLICKEYBYTES {
         bail!("Handshake failed: invalid device identity key");
@@ -128,7 +128,7 @@ async fn server_handshake_with_identity(
     stream: &mut Stream,
     device_secret_key: &sign::SecretKey,
     device_public_key: &sign::PublicKey,
-) -> ResultType<()> {
+) -> ResultType<[u8; 32]> {
     let bytes = timeout(READ_TIMEOUT, stream.next())
         .await?
         .ok_or_else(|| anyhow!("Handshake failed: client closed the connection"))??;
@@ -178,7 +178,11 @@ async fn server_handshake_with_identity(
         &ephemeral_secret_key,
     )?;
     stream.set_key(key);
-    Ok(())
+    use sha2::{Digest, Sha256};
+    let mut challenge = Sha256::new();
+    challenge.update(b"nearpane-web-approval-v1\0");
+    challenge.update(&transcript);
+    Ok(challenge.finalize().into())
 }
 
 #[cfg(test)]

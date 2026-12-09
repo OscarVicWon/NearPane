@@ -98,6 +98,7 @@ jobs:
             lib/desktop/widgets/nearpane_relay_page.dart \
             lib/desktop/widgets/nearpane_usb_page.dart \
             lib/desktop/widgets/nearpane_connection_check.dart \
+            lib/desktop/widgets/nearpane_web_access.dart \
             lib/desktop/pages/file_manager_tab_page.dart; do
             dart analyze --no-fatal-warnings "$file"
           done

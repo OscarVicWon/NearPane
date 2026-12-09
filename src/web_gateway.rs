@@ -308,8 +308,6 @@ fn option_enabled(value: &str) -> bool {
 fn normalized_web_permission_profile(value: &str) -> &'static str {
     if value.eq_ignore_ascii_case("view-only") {
         "view-only"
-    } else if value.eq_ignore_ascii_case("collaboration") {
-        "collaboration"
     } else {
         "control"
     }

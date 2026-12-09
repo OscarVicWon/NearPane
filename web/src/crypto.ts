@@ -2,9 +2,11 @@ import sodium from "libsodium-wrappers";
 import { hash as sha256 } from "fast-sha256";
 import { Message, type LanServerHello } from "./generated/message";
 import { buildHandshakeTranscript, bytesToHex, nonceForSequence } from "./protocol";
+import type { BrowserIdentity } from "./browser-identity";
 
 const PROTOCOL_VERSION = 1;
 const ZERO_NONCE = new Uint8Array(24);
+const WEB_APPROVAL_DOMAIN = new TextEncoder().encode("nearpane-web-approval-v1\0");
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false;
@@ -18,6 +20,7 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 export class LanCryptoSession {
   readonly clientNonce: Uint8Array;
   private symmetricKey?: Uint8Array;
+  private browserChallenge?: Uint8Array;
   private sendSequence = 0n;
   private receiveSequence = 0n;
 
@@ -71,6 +74,10 @@ export class LanCryptoSession {
       keyPair.privateKey,
     );
     this.symmetricKey = symmetricKey;
+    const challengeInput = new Uint8Array(WEB_APPROVAL_DOMAIN.length + transcript.length);
+    challengeInput.set(WEB_APPROVAL_DOMAIN);
+    challengeInput.set(transcript, WEB_APPROVAL_DOMAIN.length);
+    this.browserChallenge = sha256(challengeInput);
     const digest = sha256(hello.device_public_key);
     const keyMessage = Message.encode(
       Message.create({
@@ -85,6 +92,11 @@ export class LanCryptoSession {
 
   clientIdentifier(): string {
     return `web-${bytesToHex(sodium.randombytes_buf(16))}`;
+  }
+
+  proveBrowserIdentity(identity: BrowserIdentity): Uint8Array {
+    if (!this.browserChallenge) throw new Error("Browser challenge is unavailable");
+    return sodium.crypto_sign(this.browserChallenge, identity.privateKey);
   }
 
   encrypt(message: Message): Uint8Array {

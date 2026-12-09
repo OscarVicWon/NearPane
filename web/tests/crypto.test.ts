@@ -24,6 +24,14 @@ test("browser handshake interoperates with libsodium box and secretbox primitive
   expect(accepted.fingerprint).toBe(bytesToHex(sha256(device.publicKey)));
   expect(client.clientIdentifier()).toMatch(/^web-[0-9a-f]{32}$/);
 
+  const browser = sodium.crypto_sign_keypair();
+  const proof = client.proveBrowserIdentity(browser);
+  const domain = new TextEncoder().encode("nearpane-web-approval-v1\0");
+  const challenge = sha256(new Uint8Array([...domain, ...transcript]));
+  expect(sodium.crypto_sign_open(proof, browser.publicKey)).toEqual(challenge);
+  const differentTranscript = buildHandshakeTranscript(client.clientNonce, sodium.randombytes_buf(32), ephemeral.publicKey);
+  expect(sodium.crypto_sign_open(proof, browser.publicKey)).not.toEqual(sha256(new Uint8Array([...domain, ...differentTranscript])));
+
   const keyMessage = Message.decode(accepted.keyMessage).public_key;
   expect(keyMessage).toBeDefined();
   if (!keyMessage) return;

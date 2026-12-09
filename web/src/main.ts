@@ -1,6 +1,5 @@
 import {
   ControlKey,
-  ClipboardFormat,
   ImageQuality,
   KeyboardMode,
   Message,
@@ -11,8 +10,9 @@ import {
   type PeerInfo,
 } from "./generated/message";
 import { LanCryptoSession } from "./crypto";
+import { loadBrowserIdentity, type BrowserIdentity } from "./browser-identity";
 import {
-  chooseVideoCodec,
+  supportedVideoCodecs,
   coalescePointerSample,
   initialPointerSample,
   type PointerSample,
@@ -20,12 +20,15 @@ import {
 } from "./capabilities";
 import { mapCanvasPoint, mouseMask, normalizeFingerprint } from "./protocol";
 import { localizeDocument, translate, type TranslationKey } from "./i18n";
+import { TouchControls, type TouchAction } from "./touch";
 import {
   closeVideoDecoder,
   decodeVideoBatch,
   initialDecoderRecoveryState,
   initialVideoDecodeState,
   requestDecoderRecovery,
+  videoCodec,
+  resettableVideoDecoder,
   type DecoderRecoveryState,
   type VideoDecodeState,
 } from "./video";
@@ -39,16 +42,18 @@ interface ServerInfo {
   certificate_mode: "local-ca" | "custom";
   ca_certificate_url: string;
   video_worker_url: string;
-  permission_profile: "view-only" | "control" | "collaboration";
+  permission_profile: "view-only" | "control";
 }
 
 interface Credentials {
   username: string;
   password: string;
+  identity: BrowserIdentity;
 }
 
 const MAX_PASSWORD_LENGTH = 256;
 const encoder = new TextEncoder();
+const appleBrowser = navigator.vendor === "Apple Computer, Inc." || /iPad|iPhone/.test(navigator.userAgent);
 const locale = localizeDocument();
 const t = (key: TranslationKey): string => translate(locale, key);
 
@@ -76,8 +81,8 @@ const trustPanel = requiredElement<HTMLElement>("trust-panel");
 const caCertificateLink = requiredElement<HTMLAnchorElement>("ca-certificate");
 const displaySelect = requiredElement<HTMLSelectElement>("display");
 const qualitySelect = requiredElement<HTMLSelectElement>("quality");
-const clipboardReadButton = requiredElement<HTMLButtonElement>("clipboard-read");
-const clipboardWriteButton = requiredElement<HTMLButtonElement>("clipboard-write");
+const keyboardButton = requiredElement<HTMLButtonElement>("keyboard");
+const keyboardPanel = requiredElement<HTMLElement>("keyboard-panel");
 const textInput = requiredElement<HTMLInputElement>("text-input");
 const sendTextButton = requiredElement<HTMLButtonElement>("send-text");
 
@@ -92,6 +97,8 @@ let decoder: VideoDecoder | undefined;
 let videoWorker: Worker | undefined;
 let canvasTransferred = false;
 let selectedCodec: SelectedVideoCodec | undefined;
+let supportedCodecs: SelectedVideoCodec[] = [];
+let decoderConfig: VideoDecoderConfig | undefined;
 let videoDecodeState: VideoDecodeState = initialVideoDecodeState();
 let pendingPointerSample = initialPointerSample();
 let pointerAnimationFrame: number | undefined;
@@ -100,7 +107,6 @@ let lastFrameRenderedAt = 0;
 let renderedFrames = 0;
 let displayedFps = 0;
 let videoAckPending = false;
-let lastRemoteClipboard = "";
 let decoderRecoveryState: DecoderRecoveryState = initialDecoderRecoveryState();
 let firstDecoderError = "";
 
@@ -112,6 +118,7 @@ function setStatus(message: string, error = false): void {
 function resetConnection(message = t("disconnected")): void {
   secured = false;
   authenticated = false;
+  touch.cancel();
   cryptoSession = undefined;
   connectButton.disabled = false;
   socket = undefined;
@@ -121,6 +128,8 @@ function resetConnection(message = t("disconnected")): void {
   remoteDisplay = undefined;
   peerInfo = undefined;
   selectedCodec = undefined;
+  supportedCodecs = [];
+  decoderConfig = undefined;
   videoDecodeState = initialVideoDecodeState();
   pendingPointerSample = undefined;
   activePointerButton = 0;
@@ -130,7 +139,7 @@ function resetConnection(message = t("disconnected")): void {
   displayedFps = 0;
   lastFrameRenderedAt = 0;
   videoAckPending = false;
-  lastRemoteClipboard = "";
+  setKeyboardOpen(false);
   decoderRecoveryState = initialDecoderRecoveryState();
   firstDecoderError = "";
   viewerPanel.hidden = true;
@@ -263,6 +272,37 @@ function sendMouse(event: PointerSample, type: number): void {
   );
 }
 
+function canControl(): boolean {
+  return authenticated && serverInfo.permission_profile !== "view-only";
+}
+
+function sendScroll(x: number, y: number, modifiers: ControlKey[], trackpad = false): void {
+  if (canControl()) send(Message.create({
+    mouse_event: { mask: trackpad ? 4 : 3, x: Math.round(x), y: Math.round(y), modifiers },
+  }));
+}
+
+function sendTouch(action: TouchAction): void {
+  if (action.type === "wheel") {
+    sendScroll(action.x, action.y, [], appleBrowser && peerInfo?.platform === "Mac OS");
+    return;
+  }
+  const sample = {
+    clientX: action.point.x, clientY: action.point.y, button: action.button,
+    buttons: action.type === "move" ? 1 : 0,
+    altKey: false, ctrlKey: false, shiftKey: false, metaKey: false,
+  };
+  if (action.type === "down") sendMouse(sample, 0);
+  sendMouse(sample, action.type === "down" ? 1 : action.type === "up" ? 2 : 0);
+}
+
+const touch = new TouchControls(sendTouch);
+
+function setKeyboardOpen(open: boolean): void {
+  keyboardPanel.hidden = !open;
+  keyboardButton.setAttribute("aria-expanded", String(open));
+}
+
 function pointerSample(event: PointerEvent): PointerSample {
   return {
     clientX: event.clientX,
@@ -325,6 +365,7 @@ function recoverDecoder(message: string, mode: "worker" | "main"): void {
 
 function configureVideoWorker(codec: SelectedVideoCodec, display: DisplayInfo): boolean {
   if (
+    appleBrowser ||
     !serverInfo.video_worker_url ||
     typeof canvas.transferControlToOffscreen !== "function" ||
     typeof Worker === "undefined"
@@ -423,13 +464,14 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
     },
     error: (error) => recoverDecoder(error.message, "main"),
   });
-  decoder.configure({
+  decoderConfig = {
     codec: codec.codec,
     codedWidth: display.width,
     codedHeight: display.height,
     optimizeForLatency: true,
     hardwareAcceleration: "prefer-hardware",
-  });
+  };
+  decoder.configure(decoderConfig);
   }
   displaySelect.replaceChildren(
     ...peer.displays.map((item, index) => {
@@ -444,8 +486,8 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
   viewerStatus.textContent = `${peer.hostname || serverInfo.device_name} · ${display.width}×${display.height}`;
 }
 
-function authenticate(username: string, password: string): void {
-  if (!selectedCodec) throw new Error(t("noCodec"));
+function authenticate({ username, password, identity }: Credentials): void {
+  if (!selectedCodec || !cryptoSession) throw new Error(t("noCodec"));
   const prefer =
     selectedCodec.protocol === "h264"
       ? SupportedDecoding_PreferCodec.H264
@@ -459,6 +501,7 @@ function authenticate(username: string, password: string): void {
         login_request: {
           my_id: cryptoSession?.clientIdentifier() ?? "web",
           my_name:
+            (appleBrowser && navigator.maxTouchPoints > 1 ? "iPad / iPhone" : "") ||
             (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
               ?.platform || navigator.platform || "Browser",
           my_platform: "Web",
@@ -469,18 +512,17 @@ function authenticate(username: string, password: string): void {
             access_username: username,
             access_password: passwordBytes,
             credential_revision_hint: 0n,
+            web_public_key: identity.publicKey,
+            web_connection_proof: cryptoSession.proveBrowserIdentity(identity),
           },
           option: {
             disable_audio: OptionMessage_BoolOption.Yes,
-            disable_clipboard:
-              serverInfo.permission_profile === "collaboration"
-                ? OptionMessage_BoolOption.No
-                : OptionMessage_BoolOption.Yes,
+            disable_clipboard: OptionMessage_BoolOption.Yes,
             show_remote_cursor: OptionMessage_BoolOption.No,
             supported_decoding: {
-              ability_vp9: selectedCodec.protocol === "vp9" ? 1 : 0,
-              ability_h264: selectedCodec.protocol === "h264" ? 1 : 0,
-              ability_av1: selectedCodec.protocol === "av1" ? 1 : 0,
+              ability_vp9: supportedCodecs.some((codec) => codec.protocol === "vp9") ? 1 : 0,
+              ability_h264: supportedCodecs.some((codec) => codec.protocol === "h264") ? 1 : 0,
+              ability_av1: supportedCodecs.some((codec) => codec.protocol === "av1") ? 1 : 0,
               prefer,
             },
           },
@@ -504,16 +546,28 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials): Pro
     sendRaw(result.keyMessage);
     secured = true;
     setStatus(t("secureChannel"));
-    authenticate(credentials.username, credentials.password);
-    credentials.password = "";
+    try {
+      authenticate(credentials);
+    } finally {
+      credentials.password = "";
+      credentials.identity.privateKey.fill(0);
+    }
     return;
   }
 
   const message = cryptoSession.decrypt(payload);
   if (message.login_response) {
+    const code = message.login_response.web_approval_code;
+    if (/^\d{6}$/.test(code)) {
+      setStatus(t("waitingHostApproval").replace("{code}", code));
+      return;
+    }
     if (message.login_response.error) {
       const retry = message.login_response.retry_after_seconds;
-      throw new Error(`${message.login_response.error}${retry ? `（${retry} 秒后重试）` : ""}`);
+      const error = message.login_response.error;
+      const detail = error === "Username or password is incorrect" ? t("invalidCredentials")
+        : error === "Browser request was declined or expired on the host" ? t("approvalExpired") : error;
+      throw new Error(`${detail}${retry ? ` (${retry}s)` : ""}`);
     }
     if (!message.login_response.peer_info) throw new Error("服务器没有返回桌面信息");
     configureDecoder(message.login_response.peer_info);
@@ -525,14 +579,23 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials): Pro
   }
   if (message.peer_info) configureDecoder(message.peer_info);
   if (message.video_frame) {
+    const incoming = videoCodec(message.video_frame);
+    if (!incoming) throw new Error(t("codecUnsupported"));
+    if (incoming !== selectedCodec?.protocol && peerInfo) {
+      const codec = supportedCodecs.find((candidate) => candidate.protocol === incoming);
+      if (!codec) throw new Error(t("codecUnsupported"));
+      selectedCodec = codec;
+      configureDecoder(peerInfo);
+      send(Message.create({ misc: { refresh_video: true } }));
+    }
     if (videoWorker) {
       videoWorker.postMessage(
         { type: "frame", frame: message.video_frame },
         videoFrameTransferables(message.video_frame),
       );
-    } else if (decoder) {
+    } else if (decoder && decoderConfig) {
       const previousDropped = videoDecodeState.droppedFrames;
-      videoDecodeState = decodeVideoBatch(decoder, message.video_frame, videoDecodeState);
+      videoDecodeState = decodeVideoBatch(resettableVideoDecoder(decoder, decoderConfig), message.video_frame, videoDecodeState);
       if (
         videoDecodeState.awaitingKeyFrame ||
         videoDecodeState.droppedFrames > previousDropped
@@ -550,25 +613,13 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials): Pro
   }
   if (message.misc?.close_reason) closeConnection(message.misc.close_reason);
   if (message.message_box?.text) viewerStatus.textContent = message.message_box.text;
-  if (
-    message.clipboard &&
-    serverInfo.permission_profile === "collaboration" &&
-    !message.clipboard.compress &&
-    message.clipboard.format === ClipboardFormat.Text
-  ) {
-    const text = new TextDecoder().decode(message.clipboard.content);
-    lastRemoteClipboard = text;
-    void navigator.clipboard.writeText(text).catch(() => {
-      viewerStatus.textContent = t("remoteClipboardPermission");
-    });
-  }
 }
 
 async function connect(username: string, password: string): Promise<void> {
   if (!("VideoDecoder" in window) || !("EncodedVideoChunk" in window)) {
     throw new Error(t("webCodecsUnsupported"));
   }
-  selectedCodec = await chooseVideoCodec(async (codec) => {
+  supportedCodecs = await supportedVideoCodecs(async (codec) => {
     try {
       const result = await VideoDecoder.isConfigSupported({
         codec,
@@ -580,14 +631,21 @@ async function connect(username: string, password: string): Promise<void> {
     } catch {
       return false;
     }
-  });
+  }, appleBrowser);
+  selectedCodec = supportedCodecs[0];
   if (!selectedCodec) {
     throw new Error(t("codecUnsupported"));
+  }
+  let identity: BrowserIdentity;
+  try {
+    identity = await loadBrowserIdentity();
+  } catch {
+    throw new Error(t("identityStorageUnavailable"));
   }
   cryptoSession = await LanCryptoSession.create();
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const nextSocket = new WebSocket(`${scheme}//${location.host}/ws`);
-  const credentials: Credentials = { username, password };
+  const credentials: Credentials = { username, password, identity };
   let receiveQueue = Promise.resolve();
   nextSocket.binaryType = "arraybuffer";
   socket = nextSocket;
@@ -600,19 +658,26 @@ async function connect(username: string, password: string): Promise<void> {
   nextSocket.addEventListener("message", (event) => {
     if (socket !== nextSocket || !(event.data instanceof ArrayBuffer)) return;
     receiveQueue = receiveQueue
-      .then(() => handleMessage(new Uint8Array(event.data), credentials))
+      .then(() => {
+        if (socket === nextSocket) return handleMessage(new Uint8Array(event.data), credentials);
+      })
       .catch((error: unknown) => {
+        if (socket !== nextSocket) return;
         closeConnection(error instanceof Error ? error.message : t("connectionFailed"));
         statusElement.dataset.error = "true";
       });
   });
   nextSocket.addEventListener("error", () => {
     credentials.password = "";
-    if (socket === nextSocket) closeConnection(t("networkFailed"));
-    statusElement.dataset.error = "true";
+    credentials.identity.privateKey.fill(0);
+    if (socket === nextSocket) {
+      closeConnection(t("networkFailed"));
+      statusElement.dataset.error = "true";
+    }
   });
   nextSocket.addEventListener("close", () => {
     credentials.password = "";
+    credentials.identity.privateKey.fill(0);
     if (socket === nextSocket) {
       resetConnection(authenticated ? t("remoteDisconnected") : t("connectionClosed"));
     }
@@ -641,51 +706,79 @@ loginForm.addEventListener("submit", (event) => {
 });
 
 disconnectButton.addEventListener("click", () => closeConnection());
-fullscreenButton.addEventListener("click", () => void viewerPanel.requestFullscreen());
+fullscreenButton.hidden = !document.fullscreenEnabled;
+fullscreenButton.addEventListener("click", () => {
+  const fullscreen = document.fullscreenElement ? document.exitFullscreen() : viewerPanel.requestFullscreen();
+  void fullscreen.catch(() => { viewerStatus.textContent = t("fullscreenUnavailable"); });
+});
+document.addEventListener("fullscreenchange", () => {
+  fullscreenButton.textContent = t(document.fullscreenElement ? "exitFullscreen" : "fullscreen");
+});
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
-canvas.addEventListener("pointermove", queuePointerMove);
+canvas.addEventListener("pointermove", (event) => {
+  if (event.pointerType !== "touch") queuePointerMove(event);
+});
 canvas.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "touch") return;
   canvas.focus();
   canvas.setPointerCapture(event.pointerId);
   activePointerButton = event.button;
-  sendMouse(pointerSample(event), 1);
+  const sample = pointerSample(event);
+  sendMouse({ ...sample, buttons: 0 }, 0);
+  sendMouse(sample, 1);
 });
 canvas.addEventListener("pointerup", (event) => {
+  if (event.pointerType === "touch") return;
   if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
   sendMouse(pointerSample(event), 2);
   activePointerButton = 0;
 });
 canvas.addEventListener("pointercancel", (event) => {
+  if (event.pointerType === "touch") return;
   sendMouse({ ...pointerSample(event), button: activePointerButton, buttons: 0 }, 2);
   activePointerButton = 0;
 });
+for (const phase of ["start", "move", "end", "cancel"] as const) {
+  canvas.addEventListener(`touch${phase}`, (event: TouchEvent) => {
+    if (!canControl()) return;
+    event.preventDefault();
+    touch.update(Array.from(event.targetTouches, (point) => ({ x: point.clientX, y: point.clientY })), phase);
+  }, { passive: false });
+}
+window.addEventListener("blur", () => touch.cancel());
 canvas.addEventListener(
   "wheel",
   (event) => {
     if (!authenticated || serverInfo.permission_profile === "view-only") return;
     event.preventDefault();
-    send(
-      Message.create({
-        mouse_event: {
-          mask: 3,
-          x: Math.round(event.deltaX),
-          y: Math.round(event.deltaY),
-          modifiers: currentModifiers(event),
-        },
-      }),
-    );
+    sendScroll(event.deltaX, event.deltaY, currentModifiers(event));
   },
   { passive: false },
 );
 canvas.addEventListener("keydown", (event) => sendKey(event));
 canvas.addEventListener("keyup", (event) => sendKey(event, true));
+keyboardButton.addEventListener("click", () => {
+  const open = keyboardPanel.hidden;
+  setKeyboardOpen(open);
+  if (open) textInput.focus();
+  else canvas.focus();
+});
+keyboardPanel.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-key]");
+  const key = button?.dataset.key;
+  if (!key || !canControl()) return;
+  send(Message.create({ key_event: {
+    press: true, control_key: controlKeys[key], mode: KeyboardMode.Legacy,
+  } }));
+});
 sendTextButton.addEventListener("click", () => {
   sendText(textInput.value);
   textInput.value = "";
+  textInput.blur();
   canvas.focus();
 });
 textInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
+  if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
     sendTextButton.click();
   }
@@ -712,33 +805,6 @@ qualitySelect.addEventListener("change", () => {
   const quality = Number(qualitySelect.value) as ImageQuality;
   send(Message.create({ misc: { option: { image_quality: quality } } }));
 });
-clipboardReadButton.addEventListener("click", () => {
-  void navigator.clipboard
-    .readText()
-    .then((text) => {
-      send(
-        Message.create({
-          clipboard: {
-            compress: false,
-            content: encoder.encode(text),
-            width: 0,
-            height: 0,
-            format: ClipboardFormat.Text,
-            special_name: "",
-          },
-        }),
-      );
-    })
-    .catch(() => {
-      viewerStatus.textContent = t("clipboardReadPermission");
-    });
-});
-clipboardWriteButton.addEventListener("click", () => {
-  void navigator.clipboard.writeText(lastRemoteClipboard).catch(() => {
-    viewerStatus.textContent = t("clipboardWritePermission");
-  });
-});
-
 void fetch("/api/info", { cache: "no-store", credentials: "same-origin" })
   .then(async (response) => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -749,12 +815,8 @@ void fetch("/api/info", { cache: "no-store", credentials: "same-origin" })
       trustPanel.hidden = false;
       caCertificateLink.href = serverInfo.ca_certificate_url;
     }
-    const collaboration = serverInfo.permission_profile === "collaboration";
-    clipboardReadButton.hidden = !collaboration;
-    clipboardWriteButton.hidden = !collaboration;
     const viewOnly = serverInfo.permission_profile === "view-only";
-    textInput.hidden = viewOnly;
-    sendTextButton.hidden = viewOnly;
+    keyboardButton.hidden = viewOnly;
     canvas.dataset.viewOnly = viewOnly ? "true" : "false";
     connectButton.disabled = false;
     setStatus(serverInfo.secure ? t("httpsEnabled") : t("insecureHttp"), !serverInfo.secure);

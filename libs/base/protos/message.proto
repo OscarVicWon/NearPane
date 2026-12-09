@@ -85,6 +85,8 @@ message LanLoginRequest {
   string access_username = 1;
   bytes access_password = 2;
   uint64 credential_revision_hint = 3;
+  bytes web_public_key = 4;
+  bytes web_connection_proof = 5;
 }
 
 message LoginRequest {
@@ -172,6 +174,8 @@ message LoginResponse {
   bool enable_trusted_devices = 3;
   // Non-zero values prevent LAN clients from retrying authentication early.
   uint32 retry_after_seconds = 4;
+  // Display this code while the host is deciding whether to trust a browser.
+  string web_approval_code = 5;
 }
 
 message TouchScaleUpdate {

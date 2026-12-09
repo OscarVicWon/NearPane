@@ -1761,6 +1761,13 @@ pub fn main_get_lan_server_info() -> String {
     crate::lan_ui::lan_server_info()
 }
 
+pub fn main_manage_web_trust(action: String, id: String) -> String {
+    crate::web_trust::manage(&action, &id)
+        .err()
+        .map(|err| err.to_string())
+        .unwrap_or_default()
+}
+
 pub fn main_request_host_permissions() -> String {
     crate::host_permissions::request()
         .err()

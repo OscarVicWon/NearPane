@@ -97,6 +97,7 @@ pub(crate) fn lan_server_info() -> String {
         "web_permission_profile": Config::get_option("web-permission-profile"),
         "web_ca_certificate_path": web_ca_certificate_path,
         "web_runtime": web_runtime,
+        "web_trust": crate::web_trust::snapshot(),
     });
     data.to_string()
 }

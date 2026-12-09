@@ -16,10 +16,19 @@ const VIDEO_CODEC_CANDIDATES: readonly SelectedVideoCodec[] = [
 export async function chooseVideoCodec(
   probe: CodecSupportProbe,
 ): Promise<SelectedVideoCodec | undefined> {
-  for (const candidate of VIDEO_CODEC_CANDIDATES) {
-    if (await probe(candidate.codec)) return candidate;
-  }
-  return undefined;
+  return (await supportedVideoCodecs(probe))[0];
+}
+
+export async function supportedVideoCodecs(
+  probe: CodecSupportProbe,
+  preferH264 = false,
+): Promise<SelectedVideoCodec[]> {
+  const supported = await Promise.all(
+    VIDEO_CODEC_CANDIDATES.map(async (candidate) => await probe(candidate.codec) ? candidate : undefined),
+  );
+  const codecs = supported.filter((candidate): candidate is SelectedVideoCodec => candidate !== undefined);
+  if (preferH264) codecs.sort((a, b) => Number(b.protocol === "h264") - Number(a.protocol === "h264"));
+  return codecs;
 }
 
 export interface PointerSample {

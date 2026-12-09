@@ -78,6 +78,7 @@ type ConnMap = HashMap<i32, ConnInner>;
 #[derive(Clone, Default)]
 pub struct ConnectionMeta {
     pub web_client: bool,
+    pub web_challenge: Option<[u8; 32]>,
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -157,7 +158,7 @@ pub async fn create_lan_connection(
     addr: SocketAddr,
     web_client: bool,
 ) -> ResultType<()> {
-    crate::lan_protocol::server_handshake(&mut stream).await?;
+    let challenge = crate::lan_protocol::server_handshake(&mut stream).await?;
     #[cfg(target_os = "macos")]
     {
         use std::process::Command;
@@ -175,7 +176,10 @@ pub async fn create_lan_connection(
         stream,
         id,
         Arc::downgrade(&server),
-        ConnectionMeta { web_client },
+        ConnectionMeta {
+            web_client,
+            web_challenge: web_client.then_some(challenge),
+        },
     )
     .await;
     Ok(())

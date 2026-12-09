@@ -85,11 +85,10 @@ struct WebPermissionSet {
 }
 
 fn web_permission_set(profile: &str) -> WebPermissionSet {
-    let collaboration = profile.eq_ignore_ascii_case("collaboration");
-    let control = collaboration || !profile.eq_ignore_ascii_case("view-only");
+    let control = !profile.eq_ignore_ascii_case("view-only");
     WebPermissionSet {
         keyboard: control,
-        clipboard: collaboration,
+        clipboard: false,
         audio: false,
         file: false,
         restart: false,
@@ -312,6 +311,8 @@ pub struct Connection {
     tx_to_cm: mpsc::UnboundedSender<ipc::Data>,
     authorized: bool,
     web_client: bool,
+    web_challenge: Option<[u8; 32]>,
+    web_browser: Option<crate::web_trust::TrustedBrowser>,
     keyboard: bool,
     clipboard: bool,
     audio: bool,
@@ -498,6 +499,8 @@ impl Connection {
             tx_to_cm,
             authorized: false,
             web_client: meta.web_client,
+            web_challenge: meta.web_challenge,
+            web_browser: None,
             keyboard: true,
             clipboard: true,
             audio: true,
@@ -762,6 +765,7 @@ impl Connection {
                                     if !conn.on_message(msg_in).await {
                                         break;
                                     }
+                                    last_recv_time = Instant::now();
                                     if conn.port_forward_socket.is_some() && conn.authorized {
                                         log::info!("Port forward, last_test_delay is none: {}", conn.last_test_delay.is_none());
                                         // Avoid TestDelay reply injection into rdp data stream
@@ -868,8 +872,13 @@ impl Connection {
                     }
                 },
                 _ = second_timer.tick() => {
+                    if conn.web_browser.as_ref().is_some_and(|browser| !crate::web_trust::is_trusted(browser)) {
+                        conn.send_close_reason_no_retry("Browser trust was revoked").await;
+                        conn.on_close("browser trust revoked", true).await;
+                        break;
+                    }
                     if conn.authorized
-                        && conn.credential_revision_at_auth != 0
+                        && (conn.web_client || conn.credential_revision_at_auth != 0)
                         && conn.credential_revision_at_auth != Config::get_credential_revision()
                     {
                         conn.send_close_reason_no_retry("Access credentials changed").await;
@@ -1872,6 +1881,53 @@ impl Connection {
         true
     }
 
+    async fn authorize_web_browser(&mut self, id: String, name: &str, revision: u64) -> bool {
+        use crate::web_trust::{self, Admission};
+        let name = name.to_owned();
+        let address = self.ip.clone();
+        let admission = tokio::task::spawn_blocking(move || {
+            web_trust::admit(id, &name, address, revision)
+        })
+        .await;
+        let browser = match admission {
+            Ok(Ok(Admission::Trusted(browser))) => Some(browser),
+            Ok(Ok(Admission::Pending(mut request))) => {
+                let mut message = Message::new();
+                let mut response = LoginResponse::new();
+                response.web_approval_code = request.code.clone();
+                message.set_login_response(response);
+                self.send(message).await;
+                let approval = tokio::select! {
+                    biased;
+                    _ = self.stream.next() => None,
+                    result = tokio::time::timeout(web_trust::APPROVAL_TIMEOUT, &mut request.reply) => {
+                        result.ok().and_then(Result::ok).flatten()
+                    }
+                };
+                approval
+            }
+            Ok(Err(err)) => {
+                self.send_login_error(err).await;
+                return false;
+            }
+            Err(err) => {
+                log::error!("Web browser approval task failed: {err}");
+                self.send_login_error("Browser approval is unavailable").await;
+                return false;
+            }
+        };
+        if revision != Config::get_credential_revision() {
+            self.send_login_error("Access credentials changed during browser approval").await;
+            return false;
+        }
+        self.web_browser = browser.filter(web_trust::is_trusted);
+        if self.web_browser.is_none() {
+            self.send_login_error("Browser request was declined or expired on the host").await;
+            return false;
+        }
+        true
+    }
+
     async fn handle_lan_login_request(&mut self, lr: &LoginRequest) -> bool {
         if !self.stream.is_secured() {
             self.send_login_error("Encrypted LAN session required")
@@ -1888,6 +1944,22 @@ impl Connection {
                 .await;
             return false;
         }
+        let browser_id = if is_web_client {
+            let id = self.web_challenge.as_ref().and_then(|challenge| {
+                crate::web_trust::verify_browser_proof(
+                    &login.web_public_key,
+                    &login.web_connection_proof,
+                    challenge,
+                )
+            });
+            let Some(id) = id else {
+                self.send_login_error("Browser identity verification failed. Reload the page and try again.").await;
+                return false;
+            };
+            Some(id)
+        } else {
+            None
+        };
         let failure_keys = self.lan_auth_failure_keys();
         let retry_after = lan_auth_retry_after(&failure_keys);
         if retry_after > 0 {
@@ -1906,6 +1978,7 @@ impl Connection {
                 return true;
             }
         };
+        let revision = Config::get_credential_revision();
         let username = login.access_username.clone();
         let mut password = login.access_password.to_vec();
         let verified = match tokio::task::spawn_blocking(move || {
@@ -1932,7 +2005,16 @@ impl Connection {
             return true;
         }
         clear_lan_auth_source(&self.ip);
-        self.credential_revision_at_auth = Config::get_credential_revision();
+        if let Some(id) = browser_id {
+            if !self.authorize_web_browser(id, &lr.my_name, revision).await {
+                return false;
+            }
+        }
+        self.credential_revision_at_auth = if is_web_client {
+            revision
+        } else {
+            Config::get_credential_revision()
+        };
         self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::LanCredential);
         if let Some(permissions) = web_permission_set_for_transport(
             is_web_client,
@@ -6345,7 +6427,7 @@ mod test {
 
         let collaboration = web_permission_set("collaboration");
         assert!(collaboration.keyboard);
-        assert!(collaboration.clipboard);
+        assert!(!collaboration.clipboard);
         assert!(!collaboration.audio);
         assert!(!collaboration.file);
         assert!(!collaboration.restart);

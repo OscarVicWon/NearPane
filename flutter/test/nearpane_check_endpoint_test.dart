@@ -36,4 +36,16 @@ void main() {
       expect(await nearPanePortResponds('127.0.0.1', port), isFalse);
     },
   );
+
+  test('browser checks accept only an explicit HTTPS address or endpoint', () {
+    expect(nearPaneWebCheckUri('192.168.2.20').toString(),
+        'https://192.168.2.20:18123/api/info');
+    expect(nearPaneWebCheckUri('https://mac.local:18443/').toString(),
+        'https://mac.local:18443/api/info');
+    expect(nearPaneWebCheckUri('[fd00::2]').toString(),
+        'https://[fd00::2]:18123/api/info');
+    expect(nearPaneWebCheckUri('http://mac.local:18123'), isNull);
+    expect(nearPaneWebCheckUri('https://user@mac.local:18123'), isNull);
+    expect(nearPaneWebCheckUri('https://mac.local:18123/other'), isNull);
+  });
 }

@@ -11,6 +11,7 @@ import '../common.dart';
 import 'app_language.dart';
 import '../consts.dart';
 import '../desktop/pages/desktop_setting_page.dart';
+import '../desktop/widgets/nearpane_web_access.dart';
 import '../models/platform_model.dart';
 import '../utils/multi_window_manager.dart';
 import '../utils/platform_channel.dart';
@@ -85,6 +86,12 @@ Future<void> _handleDesktopAction(String action) async {
 
 Future<void> initializeDesktopRuntime() async {
   if (!isDesktop) return;
+  platformFFI.registerEventHandler('web_approval_pending', 'web_access', (_) async {
+    await windowManager.show();
+    await windowManager.focus();
+    final context = globalKey.currentContext;
+    if (context != null && context.mounted) unawaited(showNearPaneWebAccess(context));
+  });
   if (isWindows || isMacOS) {
     platformFFI.registerEventHandler('file_inbox_received', 'file_inbox', (_) async {
       _inboxNoticePending = true;

@@ -45,6 +45,7 @@ pub mod ui;
 mod version;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod web_gateway;
+mod web_trust;
 pub use version::*;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 mod bridge_generated;

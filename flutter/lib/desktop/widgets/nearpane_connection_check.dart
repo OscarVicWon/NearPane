@@ -49,6 +49,9 @@ class _ConnectionCheck extends StatefulWidget {
 class _ConnectionCheckState extends State<_ConnectionCheck> {
   late Future<List<List<_Check>>> _checks;
   bool _running = true;
+  final _webAddress = TextEditingController();
+  bool _webChecking = false;
+  String? _webStatus;
 
   String t(String zh, String en) => subnetText(context, zh, en);
 
@@ -56,6 +59,61 @@ class _ConnectionCheckState extends State<_ConnectionCheck> {
   void initState() {
     super.initState();
     _checks = Future.microtask(_runChecks);
+  }
+
+  @override
+  void dispose() {
+    _webAddress.dispose();
+    super.dispose();
+  }
+
+  Future<void> _checkWeb() async {
+    final address = nearPaneWebCheckUri(_webAddress.text);
+    if (address == null) {
+      setState(
+        () => _webStatus = t('请输入有效的网页地址。', 'Enter a valid browser address.'),
+      );
+      return;
+    }
+    setState(() {
+      _webChecking = true;
+      _webStatus = null;
+    });
+    try {
+      final result = await nearPaneCheckWeb(address);
+      if (!mounted) return;
+      setState(
+        () => _webStatus = switch (result) {
+          NearPaneWebCheck.ready => t(
+            '网页服务可达，登录仍需验证。',
+            'Browser access is reachable. Sign-in is still required.',
+          ),
+          NearPaneWebCheck.unreachable => t(
+            '端口无回应，请检查对方的网页接入开关和地址。',
+            'Port did not respond. Check browser access and the address on the host.',
+          ),
+          NearPaneWebCheck.certificate => t(
+            '这台电脑不信任对方的 HTTPS 证书。',
+            'This computer does not trust the host’s HTTPS certificate.',
+          ),
+          NearPaneWebCheck.tls => t(
+            '已到达该端口，HTTPS 握手失败。',
+            'The port responded, but the HTTPS handshake failed.',
+          ),
+          NearPaneWebCheck.differentService => t(
+            '地址有回应，但未提供邻屏网页接入。',
+            'The address responded without serving NearPane browser access.',
+          ),
+        },
+      );
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _webStatus = t('网页接入检测失败。', 'Browser access check failed.'),
+        );
+    } finally {
+      if (mounted) setState(() => _webChecking = false);
+    }
   }
 
   _Check get _unavailable => _Check(
@@ -87,6 +145,10 @@ class _ConnectionCheckState extends State<_ConnectionCheck> {
       final off = info['service_stopped'] == true;
       final capture = !isMacOS || bind.mainIsCanScreenRecording(prompt: false);
       final input = !isMacOS || bind.mainIsProcessTrusted(prompt: false);
+      final webEnabled = info['web_access_enabled'] == true;
+      final web = info['web_runtime'] as Map? ?? const {};
+      final webListening = webEnabled && web['state'] == 'listening';
+      final webError = web['last_error'] as String? ?? '';
       return [
         _Check(
           t('本机远程访问', 'Incoming access'),
@@ -98,6 +160,18 @@ class _ConnectionCheckState extends State<_ConnectionCheck> {
               ? t('请先设置访问密码', 'Set an access password')
               : t('接入服务尚未就绪', 'The listener is not ready'),
           listening,
+          widget.onThisDevice,
+        ),
+        _Check(
+          t('本机网页接入', 'Incoming browser access'),
+          webListening
+              ? t('已监听', 'Listening')
+              : !webEnabled
+              ? t('已关闭', 'Off')
+              : webError.isNotEmpty
+              ? webError
+              : t('尚未监听', 'Listener not ready'),
+          webEnabled ? webListening : null,
           widget.onThisDevice,
         ),
         if (isMacOS) ...[
@@ -287,6 +361,25 @@ class _ConnectionCheckState extends State<_ConnectionCheck> {
                             child: Text(t('打开', 'Open')),
                           ),
                   ),
+                const Divider(),
+                TextField(
+                  controller: _webAddress,
+                  enabled: !_webChecking,
+                  decoration: InputDecoration(
+                    labelText: t('远端网页地址', 'Remote browser address'),
+                    hintText: '192.168.1.20:18123',
+                  ),
+                  onSubmitted: (_) => _checkWeb(),
+                ),
+                TextButton(
+                  onPressed: _webChecking ? null : _checkWeb,
+                  child: Text(
+                    _webChecking
+                        ? t('检测中…', 'Checking…')
+                        : t('检测网页接入', 'Check browser access'),
+                  ),
+                ),
+                if (_webStatus != null) Text(_webStatus!),
               ],
             ),
           );

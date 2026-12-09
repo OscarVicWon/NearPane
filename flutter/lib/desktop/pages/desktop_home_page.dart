@@ -28,6 +28,7 @@ import 'package:window_size/window_size.dart' as window_size;
 import '../widgets/button.dart';
 import '../widgets/local_host_view.dart';
 import '../widgets/nearpane_updates.dart';
+import '../widgets/nearpane_web_access.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -311,8 +312,7 @@ class _LanServerInfoPanelState extends State<LanServerInfoPanel> {
               onPressed: loading ? null : _openLanSettings,
             ),
         ],
-        additionalActions: offerRemoteActivation || offerPortableInstall || webAccessEnabled
-            ? Wrap(
+        additionalActions: Wrap(
                 alignment: WrapAlignment.center,
                 spacing: 8,
                 children: [
@@ -322,18 +322,13 @@ class _LanServerInfoPanelState extends State<LanServerInfoPanel> {
                       offerRemoteActivation: offerRemoteActivation,
                       offerPortableInstall: offerPortableInstall,
                     ),
-                  if (webAccessEnabled)
-                    TextButton.icon(
-                      onPressed: () => _showWorkspaceWebAccess(
-                        webEndpoints, webRuntimeState, webRuntimeError,
-                        runtimeEndpoints, webCaCertificatePath,
-                      ),
-                      icon: const Icon(Icons.language_rounded, size: 16),
-                      label: Text(t('浏览器接入', 'Browser access')),
-                    ),
+                  TextButton.icon(
+                    onPressed: () => showNearPaneWebAccess(context),
+                    icon: const Icon(Icons.language_rounded, size: 16),
+                    label: Text(t('网页接入', 'Browser access')),
+                  ),
                 ],
-              )
-            : null,
+              ),
       );
     }
     if (widget.compact) {
@@ -978,52 +973,6 @@ class _LanServerInfoPanelState extends State<LanServerInfoPanel> {
     );
   }
 
-  Future<void> _showWorkspaceWebAccess(String endpoints, String state, String error,
-      List<String> runtimeEndpoints, String caPath) {
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: Text(subnetText(context, '浏览器接入', 'Browser access')),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SelectableText(endpoints.isEmpty ? '-' : endpoints),
-              const SizedBox(height: 12),
-              SelectableText(error.isEmpty ? state.toUpperCase() : error),
-              if (state == 'listening' && runtimeEndpoints.isNotEmpty)
-                Wrap(children: [
-                  TextButton.icon(
-                    onPressed: () => launchUrl(Uri.parse(runtimeEndpoints.first), mode: LaunchMode.externalApplication),
-                    icon: const Icon(Icons.open_in_browser_rounded, size: 16),
-                    label: Text(translate('Open')),
-                  ),
-                  TextButton.icon(
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: runtimeEndpoints.first));
-                      showToast(translate('Copied'));
-                    },
-                    icon: const Icon(Icons.copy_outlined, size: 16),
-                    label: Text(translate('Copy')),
-                  ),
-                ]),
-              if (caPath.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => launchUrl(Uri.file(caPath), mode: LaunchMode.externalApplication),
-                  icon: const Icon(Icons.verified_user_outlined, size: 16),
-                  label: const Text('Install local CA'),
-                ),
-            ],
-          ),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(translate('Close')))],
-      ),
-    );
-  }
-
   Widget _buildCredentialSetupPrompt({
     required String username,
     required bool isDark,
@@ -1410,7 +1359,6 @@ Future<void> showLanSettingsDialog(
   if (!const {
     'view-only',
     'control',
-    'collaboration',
   }.contains(webPermissionProfile)) {
     webPermissionProfile = 'control';
   }
@@ -1778,10 +1726,6 @@ Future<void> showLanSettingsDialog(
                                 DropdownMenuItem(
                                   value: 'control',
                                   child: Text('Keyboard and pointer control'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'collaboration',
-                                  child: Text('Control and text clipboard'),
                                 ),
                               ],
                               onChanged: (value) => setDialogState(

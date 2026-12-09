@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 /// Probe a single configured endpoint. IPv6 may be bare or bracketed.
@@ -46,5 +48,76 @@ Future<bool> nearPanePortResponds(String host, int port) async {
     return true;
   } on SocketException {
     return false;
+  }
+}
+
+Uri? nearPaneWebCheckUri(String address) {
+  final value = address.trim();
+  if (value.startsWith('https://')) {
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      return null;
+    }
+    return nearPaneCheckEndpoint(uri.authority, 443) == null
+        ? null
+        : uri.replace(path: '/api/info');
+  }
+  final endpoint = nearPaneCheckEndpoint(value, 18123);
+  return endpoint == null
+      ? null
+      : Uri(
+          scheme: 'https',
+          host: endpoint.$1,
+          port: endpoint.$2,
+          path: '/api/info',
+        );
+}
+
+enum NearPaneWebCheck { ready, unreachable, certificate, tls, differentService }
+
+Future<NearPaneWebCheck> nearPaneCheckWeb(Uri address) async {
+  const timeout = Duration(seconds: 5);
+  final client = HttpClient()..connectionTimeout = timeout;
+  Future<NearPaneWebCheck> readInfo() async {
+    final request = await client.getUrl(address);
+    request.followRedirects = false;
+    final response = await request.close();
+    if (response.statusCode != HttpStatus.ok)
+      return NearPaneWebCheck.differentService;
+    final body = <int>[];
+    await for (final chunk in response) {
+      if (body.length + chunk.length > 32768)
+        return NearPaneWebCheck.differentService;
+      body.addAll(chunk);
+    }
+    final info = jsonDecode(utf8.decode(body));
+    return info is Map &&
+            info['app_name'] == 'NearPane' &&
+            info['secure'] == true
+        ? NearPaneWebCheck.ready
+        : NearPaneWebCheck.differentService;
+  }
+
+  try {
+    return await readInfo().timeout(timeout);
+  } on HandshakeException catch (error) {
+    return error.toString().toUpperCase().contains('CERTIFICATE_VERIFY_FAILED')
+        ? NearPaneWebCheck.certificate
+        : NearPaneWebCheck.tls;
+  } on SocketException {
+    return NearPaneWebCheck.unreachable;
+  } on TimeoutException {
+    return NearPaneWebCheck.unreachable;
+  } on FormatException {
+    return NearPaneWebCheck.differentService;
+  } on HttpException {
+    return NearPaneWebCheck.differentService;
+  } finally {
+    client.close(force: true);
   }
 }

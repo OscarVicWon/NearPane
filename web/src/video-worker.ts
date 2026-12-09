@@ -4,6 +4,7 @@ import {
   closeVideoDecoder,
   decodeVideoBatch,
   initialVideoDecodeState,
+  resettableVideoDecoder,
   type VideoDecodeState,
 } from "./video";
 
@@ -42,6 +43,7 @@ const workerScope = self as unknown as {
 let canvas: OffscreenCanvas | undefined;
 let context: OffscreenCanvasRenderingContext2D | null = null;
 let decoder: VideoDecoder | undefined;
+let decoderConfig: VideoDecoderConfig | undefined;
 let decodeState: VideoDecodeState = initialVideoDecodeState();
 let pendingAcks = 0;
 let renderedFrames = 0;
@@ -54,6 +56,7 @@ function post(message: WorkerOutput): void {
 function resetDecoder(): void {
   closeVideoDecoder(decoder);
   decoder = undefined;
+  decoderConfig = undefined;
   pendingAcks = 0;
   renderedFrames = 0;
   statsWindowStartedAt = 0;
@@ -92,22 +95,23 @@ function initialize(message: InitializeMessage): void {
     },
     error: (error) => post({ type: "error", message: error.message }),
   });
-  decoder.configure({
+  decoderConfig = {
     codec: message.codec,
     codedWidth: message.width,
     codedHeight: message.height,
     optimizeForLatency: true,
     hardwareAcceleration: "prefer-hardware",
-  });
+  };
+  decoder.configure(decoderConfig);
 }
 
 function decode(frame: ProtocolVideoFrame): void {
-  if (!decoder) {
+  if (!decoder || !decoderConfig) {
     post({ type: "ack" });
     return;
   }
   const previousDropped = decodeState.droppedFrames;
-  decodeState = decodeVideoBatch(decoder, frame, decodeState);
+  decodeState = decodeVideoBatch(resettableVideoDecoder(decoder, decoderConfig), frame, decodeState);
   if (decodeState.awaitingKeyFrame || decodeState.droppedFrames > previousDropped) {
     post({ type: "ack" });
   } else {

@@ -14,6 +14,23 @@ interface ClosableVideoDecoder {
 
 type EncodedVideoChunkFactory = (init: EncodedVideoChunkInit) => EncodedVideoChunk;
 
+export function videoCodec(frame: ProtocolVideoFrame): ProtocolVideoCodec | undefined {
+  if (frame.h264s) return "h264";
+  if (frame.vp9s) return "vp9";
+  if (frame.av1s) return "av1";
+}
+
+export function resettableVideoDecoder(decoder: VideoDecoder, config: VideoDecoderConfig): VideoDecodeQueue {
+  return {
+    get decodeQueueSize() { return decoder.decodeQueueSize; },
+    decode: (chunk) => decoder.decode(chunk),
+    reset() {
+      decoder.reset();
+      decoder.configure(config);
+    },
+  };
+}
+
 export interface VideoDecodeState {
   timestamp: number;
   awaitingKeyFrame: boolean;
