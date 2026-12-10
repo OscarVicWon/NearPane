@@ -29,6 +29,10 @@ thread when worker rendering is unavailable. A current WebCodecs-capable browser
 
 网页短时断线后，会尝试在 30 秒内恢复。恢复权限只保留在当前页面并绑定浏览器身份。主动断开、关闭或刷新页面后，需要重新登录。临时批准只适用于这一次会话及其短时恢复。
 
+在 iPad 上点「触控板」可以相对移动指针，轻点单击，连点后按住拖动。双指轻点相当于右键。在适应窗口时双指滑动滚动远端页面，在「原像素」模式则拖动本地画面。
+
+浏览器会在同一个 HTTPS 地址下按电脑身份保存上次选中的显示器、画质和「原像素」模式。键盘栏的「编辑组合键」可选择常用按钮，选项同样保存在此浏览器。点击工具栏的帧率可展开往返延迟、视频接收码率、目标码率和解码丢帧。
+
 触控时，单指点按或拖动，双指滑动滚屏，双指轻点是右键。点「键盘」可从 iPad 输入文字或发送 Esc、Tab、方向键等按键。
 
 Browser access defaults to off and requires HTTPS. The host validates a browser’s signed proof

@@ -21,7 +21,10 @@ import {
 import { mapCanvasPoint, mouseMask, normalizeFingerprint } from "./protocol";
 import { localizeDocument, translate, type TranslationKey } from "./i18n";
 import { TouchControls, type TouchAction, type TouchPoint } from "./touch";
-import { nativeCanvasLayout } from "./viewport";
+import { nativeCanvasLayout, trackpadArea } from "./viewport";
+import { loadViewerPreferences, preferredDisplay, saveViewerPreferences, type ViewerPreferences } from "./viewer-preferences";
+import { activeShortcuts, availableShortcuts, shortcutKeyEvent } from "./shortcuts";
+import { ReceiveMeter } from "./receive-meter";
 import {
   closeVideoDecoder,
   decodeVideoBatch,
@@ -77,6 +80,9 @@ const cancelReconnectButton = requiredElement<HTMLButtonElement>("cancel-reconne
 const fullscreenButton = requiredElement<HTMLButtonElement>("fullscreen");
 const nativeSizeButton = requiredElement<HTMLButtonElement>("native-size");
 const nativeSizeHelp = requiredElement<HTMLElement>("native-size-help");
+const trackpadButton = requiredElement<HTMLButtonElement>("trackpad");
+const trackpadPointer = requiredElement<HTMLElement>("trackpad-pointer");
+const trackpadHelp = requiredElement<HTMLElement>("trackpad-help");
 const viewport = requiredElement<HTMLElement>("screen-viewport");
 const canvas = requiredElement<HTMLCanvasElement>("screen");
 const deviceName = requiredElement<HTMLElement>("device-name");
@@ -84,6 +90,11 @@ const fingerprintElement = requiredElement<HTMLElement>("fingerprint");
 const statusElement = requiredElement<HTMLElement>("status");
 const viewerStatus = requiredElement<HTMLElement>("viewer-status");
 const connectionStats = requiredElement<HTMLElement>("connection-stats");
+const connectionDetails = requiredElement<HTMLElement>("connection-details");
+const latencyReadout = requiredElement<HTMLElement>("latency");
+const bitrateReadout = requiredElement<HTMLElement>("bitrate");
+const targetBitrateReadout = requiredElement<HTMLElement>("target-bitrate");
+const droppedReadout = requiredElement<HTMLElement>("dropped-frames");
 const trustPanel = requiredElement<HTMLElement>("trust-panel");
 const caCertificateLink = requiredElement<HTMLAnchorElement>("ca-certificate");
 const displaySelect = requiredElement<HTMLSelectElement>("display");
@@ -92,6 +103,12 @@ const keyboardButton = requiredElement<HTMLButtonElement>("keyboard");
 const keyboardPanel = requiredElement<HTMLElement>("keyboard-panel");
 const textInput = requiredElement<HTMLInputElement>("text-input");
 const sendTextButton = requiredElement<HTMLButtonElement>("send-text");
+const shortcutButtons = requiredElement<HTMLElement>("shortcut-buttons");
+const shortcutChoices = requiredElement<HTMLElement>("shortcut-choices");
+const viewerStorage = {
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => localStorage.setItem(key, value),
+};
 
 let serverInfo: ServerInfo;
 let socket: WebSocket | undefined;
@@ -108,6 +125,8 @@ let reconnectDelay = 500;
 let resumeDisplay: number | undefined;
 let lastHostMessageAt = 0;
 let nativeSize = false;
+let trackpadMode = false;
+let trackpadPoint: TouchPoint | undefined;
 let viewportOffset: TouchPoint = { x: 0, y: 0 };
 let remoteDisplay: DisplayInfo | undefined;
 let peerInfo: PeerInfo | undefined;
@@ -123,7 +142,10 @@ let pointerAnimationFrame: number | undefined;
 let activePointerButton = 0;
 let lastFrameRenderedAt = 0;
 let renderedFrames = 0;
-let displayedFps = 0;
+let receiveMeter = new ReceiveMeter();
+let receivedDelaySample = false;
+let preferences: ViewerPreferences = { quality: ImageQuality.Balanced, nativeSize: false };
+let hostFingerprint = "";
 let videoAckPending = false;
 let decoderRecoveryState: DecoderRecoveryState = initialDecoderRecoveryState();
 let firstDecoderError = "";
@@ -138,7 +160,7 @@ function resetConnection(message: string, reconnecting = false): void {
   preparingConnection = false;
   secured = false;
   authenticated = false;
-  touch.cancel();
+  cancelTouch();
   cryptoSession = undefined;
   connectButton.disabled = reconnecting;
   cancelReconnectButton.hidden = !reconnecting;
@@ -158,7 +180,11 @@ function resetConnection(message: string, reconnecting = false): void {
   pointerAnimationFrame = undefined;
   lastHostMessageAt = 0;
   renderedFrames = 0;
-  displayedFps = 0;
+  receiveMeter = new ReceiveMeter();
+  receivedDelaySample = false;
+  setConnectionDetails(false);
+  latencyReadout.textContent = bitrateReadout.textContent = targetBitrateReadout.textContent = "—";
+  updateVideoStats(0, 0);
   lastFrameRenderedAt = 0;
   videoAckPending = false;
   setKeyboardOpen(false);
@@ -169,9 +195,12 @@ function resetConnection(message: string, reconnecting = false): void {
   viewerStatus.textContent = "";
   if (!reconnecting) {
     nativeSize = false;
+    trackpadMode = false;
     viewportOffset = { x: 0, y: 0 };
     updateViewport();
   }
+  trackpadPoint = undefined;
+  updateTrackpadPointer();
   setStatus(message);
 }
 
@@ -186,6 +215,7 @@ function stopReconnect(): void {
 }
 
 function closeConnection(message = t("disconnected"), error = false, announce = false): void {
+  cancelTouch();
   stopReconnect();
   resumeToken = "";
   const active = socket;
@@ -221,6 +251,7 @@ function scheduleReconnect(delay: number): void {
 }
 
 function beginReconnect(): void {
+  cancelTouch();
   const active = socket;
   const first = reconnectDeadline === 0;
   if (first) {
@@ -241,6 +272,7 @@ function updateViewport(): void {
   if (!nativeSize || !remoteDisplay) {
     canvas.style.width = canvas.style.height = canvas.style.left = canvas.style.top = "";
     nativeSizeHelp.hidden = true;
+    updateTrackpadPointer();
     return;
   }
   const bounds = viewport.getBoundingClientRect();
@@ -254,6 +286,7 @@ function updateViewport(): void {
   canvas.style.top = `${layout.top}px`;
   nativeSizeHelp.hidden = navigator.maxTouchPoints === 0 ||
     (layout.width <= bounds.width && layout.height <= bounds.height);
+  updateTrackpadPointer();
 }
 
 function panViewport(x: number, y: number): void {
@@ -364,19 +397,26 @@ function canvasCoordinates(event: Pick<PointerSample, "clientX" | "clientY">): {
 }
 
 function sendMouse(event: PointerSample, type: number): void {
-  if (!canControl()) return;
-  if (type !== 2 && displaySelect.value !== String(peerInfo?.current_display)) return;
   const point = canvasCoordinates(event);
+  if (sendMouseAt(point, type, event.button, event.buttons, currentModifiers(event)) && trackpadMode) {
+    trackpadPoint = point;
+    updateTrackpadPointer();
+  }
+}
+
+function sendMouseAt(point: TouchPoint, type: number, button: number, buttons: number, modifiers: ControlKey[]): boolean {
+  if (!canControl() || (type !== 2 && displaySelect.value !== String(peerInfo?.current_display))) return false;
   send(
     Message.create({
       mouse_event: {
-        mask: mouseMask(type, event.button, event.buttons),
-        x: point.x,
-        y: point.y,
-        modifiers: currentModifiers(event),
+        mask: mouseMask(type, button, buttons),
+        x: Math.round(point.x),
+        y: Math.round(point.y),
+        modifiers,
       },
     }),
   );
+  return true;
 }
 
 function canControl(): boolean {
@@ -396,6 +436,22 @@ function sendTouch(action: TouchAction): void {
     else sendScroll(action.x, action.y, [], appleBrowser && peerInfo?.platform === "Mac OS");
     return;
   }
+  if (action.type === "relative" || action.type === "cursor-button") {
+    const area = currentTrackpadArea();
+    if (!area || !canControl()) return;
+    if (action.type === "relative") {
+      const point = area.move(trackpadPoint, action.x, action.y);
+      if (sendMouseAt(point, 0, 0, action.dragging ? 1 : 0, [])) trackpadPoint = point;
+    } else {
+      const point = area.move(trackpadPoint, 0, 0);
+      if (action.down && !sendMouseAt(point, 0, action.button, 0, [])) return;
+      if (sendMouseAt(trackpadPoint && !action.down ? trackpadPoint : point, action.down ? 1 : 2, action.button, 0, [])) {
+        trackpadPoint = point;
+      }
+    }
+    updateTrackpadPointer();
+    return;
+  }
   const sample = {
     clientX: action.point.x, clientY: action.point.y, button: action.button,
     buttons: action.type === "move" ? 1 : 0,
@@ -406,6 +462,77 @@ function sendTouch(action: TouchAction): void {
 }
 
 const touch = new TouchControls(sendTouch);
+const trackpadTouch = new TouchControls(sendTouch, true);
+
+function cancelTouch(): void {
+  touch.cancel();
+  trackpadTouch.cancel();
+}
+
+function currentTrackpadArea() {
+  if (!remoteDisplay) return undefined;
+  const bounds = canvas.getBoundingClientRect();
+  return bounds.width > 0 && bounds.height > 0
+    ? trackpadArea(bounds, viewport.getBoundingClientRect(), remoteDisplay) : undefined;
+}
+
+function updateTrackpadPointer(): void {
+  trackpadButton.setAttribute("aria-pressed", String(trackpadMode));
+  trackpadHelp.hidden = !trackpadMode;
+  const area = trackpadMode && authenticated ? currentTrackpadArea() : undefined;
+  trackpadPointer.hidden = !area;
+  if (area) {
+    const point = area.toViewport(trackpadPoint ?? area.move(undefined, 0, 0));
+    trackpadPointer.style.left = `${point.x}px`;
+    trackpadPointer.style.top = `${point.y}px`;
+  }
+}
+
+function rememberPreferences(): void {
+  if (authenticated && hostFingerprint) saveViewerPreferences(viewerStorage, hostFingerprint, preferences);
+}
+
+function renderShortcutButtons(): void {
+  const visible = activeShortcuts(peerInfo?.platform ?? "", preferences.shortcuts);
+  shortcutButtons.replaceChildren(...visible.map(({ id, label }) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.shortcut = id;
+    button.textContent = label;
+    return button;
+  }));
+}
+
+function renderShortcuts(): void {
+  renderShortcutButtons();
+  const platform = peerInfo?.platform ?? "";
+  const visible = activeShortcuts(platform, preferences.shortcuts);
+  shortcutChoices.replaceChildren(...availableShortcuts(platform).map(({ id, label }) => {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = id;
+    input.checked = visible.some((shortcut) => shortcut.id === id);
+    const choice = document.createElement("label");
+    choice.append(input, label);
+    return choice;
+  }));
+}
+
+function setConnectionDetails(open: boolean): void {
+  connectionDetails.hidden = !open;
+  connectionStats.setAttribute("aria-expanded", String(open));
+}
+
+function updateVideoStats(fps: number, dropped: number): void {
+  const codec = selectedCodec?.protocol.toUpperCase();
+  connectionStats.textContent = codec ? `${fps} FPS · ${codec}` : `${fps} FPS`;
+  droppedReadout.textContent = String(dropped);
+}
+
+function measureBitrate(bytes: number): void {
+  const bitrate = receiveMeter.sample(bytes, performance.now());
+  if (bitrate !== undefined) bitrateReadout.textContent = `${bitrate} kb/s`;
+}
 
 function setKeyboardOpen(open: boolean): void {
   keyboardPanel.hidden = !open;
@@ -495,8 +622,7 @@ function configureVideoWorker(codec: SelectedVideoCodec, display: DisplayInfo): 
       if (event.data.type === "ack") {
         sendVideoAck();
       } else if (event.data.type === "stats") {
-        connectionStats.textContent =
-          `${event.data.fps ?? 0} FPS · ${event.data.droppedFrames ?? 0} dropped · ${selectedCodec?.protocol.toUpperCase() ?? ""}`;
+        if (authenticated) updateVideoStats(event.data.fps ?? 0, event.data.droppedFrames ?? 0);
       } else {
         recoverDecoder(event.data.message ?? t("unknownError"), "worker");
       }
@@ -519,10 +645,13 @@ function configureVideoWorker(codec: SelectedVideoCodec, display: DisplayInfo): 
   return true;
 }
 
+function encodedFrames(frame: NonNullable<Message["video_frame"]>) {
+  return frame.vp9s?.frames ?? frame.h264s?.frames ?? frame.av1s?.frames ?? [];
+}
+
 function videoFrameTransferables(frame: NonNullable<Message["video_frame"]>): Transferable[] {
-  const frames = frame.vp9s?.frames ?? frame.h264s?.frames ?? frame.av1s?.frames ?? [];
   const buffers = new Set<ArrayBuffer>();
-  for (const encoded of frames) {
+  for (const encoded of encodedFrames(frame)) {
     if (encoded.data.buffer instanceof ArrayBuffer) buffers.add(encoded.data.buffer);
   }
   return [...buffers];
@@ -532,7 +661,8 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
   if (!selectedCodec) throw new Error(t("noCodec"));
   const codec = selectedCodec;
   if (peerInfo && peerInfo.current_display !== peer.current_display) {
-    touch.cancel();
+    cancelTouch();
+    trackpadPoint = undefined;
     viewportOffset = { x: 0, y: 0 };
   }
   peerInfo = peer;
@@ -552,9 +682,8 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
   decoder = undefined;
   videoAckPending = false;
   videoDecodeState = initialVideoDecodeState(codec.protocol);
-  if (configureVideoWorker(codec, display)) {
-    connectionStats.textContent = `0 FPS · 0 dropped · ${codec.protocol.toUpperCase()}`;
-  } else {
+  updateVideoStats(0, 0);
+  if (!configureVideoWorker(codec, display)) {
   const context = canvas.getContext("2d", { alpha: false });
   if (!context) throw new Error(t("canvasUnavailable"));
   decoder = new VideoDecoder({
@@ -565,11 +694,10 @@ function configureDecoder(peer: PeerInfo, recovering = false): void {
       const now = performance.now();
       if (lastFrameRenderedAt === 0) lastFrameRenderedAt = now;
       if (now - lastFrameRenderedAt >= 1_000) {
-        displayedFps = Math.round((renderedFrames * 1_000) / (now - lastFrameRenderedAt));
+        const fps = Math.round((renderedFrames * 1_000) / (now - lastFrameRenderedAt));
         renderedFrames = 0;
         lastFrameRenderedAt = now;
-        connectionStats.textContent =
-          `${displayedFps} FPS · ${videoDecodeState.droppedFrames} dropped · ${codec.protocol.toUpperCase()}`;
+        updateVideoStats(fps, videoDecodeState.droppedFrames);
       }
       if (videoAckPending && authenticated) {
         videoAckPending = false;
@@ -656,9 +784,11 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials, atte
     if (!message.lan_server_hello) throw new Error("服务器没有返回 LAN 安全握手");
     const result = await cryptoSession.acceptServerHello(message.lan_server_hello);
     if (attempt !== connectionAttempt) return;
-    if (normalizeFingerprint(result.fingerprint) !== normalizeFingerprint(serverInfo.fingerprint)) {
+    const verifiedFingerprint = normalizeFingerprint(result.fingerprint);
+    if (verifiedFingerprint !== normalizeFingerprint(serverInfo.fingerprint)) {
       throw new Error("网页公布的设备指纹与握手签名不一致");
     }
+    hostFingerprint = verifiedFingerprint;
     sendRaw(result.keyMessage);
     secured = true;
     if (!reconnectDeadline) setStatus(t("secureChannel"));
@@ -692,15 +822,23 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials, atte
       expireReconnect();
       return;
     }
-    const displayToRestore = resumeDisplay;
+    const peer = message.login_response.peer_info;
+    const resuming = reconnectDeadline !== 0;
+    if (!resuming) {
+      preferences = loadViewerPreferences(viewerStorage, hostFingerprint);
+      nativeSize = preferences.nativeSize;
+      qualitySelect.value = String(preferences.quality);
+    }
+    const displayToRestore = resuming ? resumeDisplay : preferredDisplay(peer.displays, preferences.display);
     stopReconnect();
     const token = message.login_response.web_resume_token;
     resumeToken = /^[0-9a-f]{64}$/.test(token) ? token : "";
-    configureDecoder(message.login_response.peer_info);
+    configureDecoder(peer);
     authenticated = true;
     connectPanel.hidden = true;
     viewerPanel.hidden = false;
     updateViewport();
+    renderShortcuts();
     if (displayToRestore !== undefined && displayToRestore !== peerInfo?.current_display) {
       requestDisplay(displayToRestore);
     }
@@ -728,6 +866,7 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials, atte
   if (message.video_frame) {
     const incoming = videoCodec(message.video_frame);
     if (!incoming) throw new Error(t("codecUnsupported"));
+    measureBitrate(encodedFrames(message.video_frame).reduce((total, frame) => total + frame.data.byteLength, 0));
     if (incoming !== selectedCodec?.protocol && peerInfo) {
       const codec = supportedCodecs.find((candidate) => candidate.protocol === incoming);
       if (!codec) throw new Error(t("codecUnsupported"));
@@ -757,6 +896,13 @@ async function handleMessage(payload: Uint8Array, credentials: Credentials, atte
   }
   if (message.test_delay && !message.test_delay.from_client) {
     send(Message.create({ test_delay: message.test_delay }));
+    if (authenticated) {
+      const { last_delay, target_bitrate } = message.test_delay;
+      if (receivedDelaySample || last_delay > 0) latencyReadout.textContent = `${last_delay} ms`;
+      receivedDelaySample = true;
+      targetBitrateReadout.textContent = target_bitrate > 0 ? `${target_bitrate} kb/s` : "—";
+      measureBitrate(0);
+    }
   }
   if (message.misc?.close_reason) closeConnection(message.misc.close_reason);
   if (message.message_box?.text) viewerStatus.textContent = message.message_box.text;
@@ -877,19 +1023,32 @@ cancelReconnectButton.addEventListener("click", () => closeConnection());
 window.addEventListener("pagehide", () => closeConnection(t("disconnected"), false, true));
 window.addEventListener("online", () => scheduleReconnect(0));
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) {
+  if (document.hidden) {
+    cancelTouch();
+  } else {
     if (reconnectDeadline && Date.now() >= reconnectDeadline) expireReconnect();
     else if (authenticated && resumeToken && Date.now() - lastHostMessageAt > 5_000) beginReconnect();
     else scheduleReconnect(0);
   }
 });
 nativeSizeButton.addEventListener("click", () => {
-  touch.cancel();
+  cancelTouch();
   nativeSize = !nativeSize;
+  preferences.nativeSize = nativeSize;
+  rememberPreferences();
   viewportOffset = { x: 0, y: 0 };
   updateViewport();
   canvas.focus({ preventScroll: true });
 });
+trackpadButton.addEventListener("click", () => {
+  if (!canControl()) return;
+  cancelTouch();
+  trackpadMode = !trackpadMode;
+  trackpadPoint = undefined;
+  updateTrackpadPointer();
+  canvas.focus({ preventScroll: true });
+});
+connectionStats.addEventListener("click", () => setConnectionDetails(connectionDetails.hidden));
 new ResizeObserver(updateViewport).observe(viewport);
 fullscreenButton.hidden = !document.fullscreenEnabled;
 fullscreenButton.addEventListener("click", () => {
@@ -924,13 +1083,16 @@ canvas.addEventListener("pointercancel", (event) => {
   activePointerButton = 0;
 });
 for (const phase of ["start", "move", "end", "cancel"] as const) {
-  canvas.addEventListener(`touch${phase}`, (event: TouchEvent) => {
+  viewport.addEventListener(`touch${phase}`, (event: TouchEvent) => {
     if (!canControl() && !(authenticated && nativeSize)) return;
     event.preventDefault();
-    touch.update(Array.from(event.targetTouches, (point) => ({ x: point.clientX, y: point.clientY })), phase);
+    const points = Array.from(event.touches)
+      .filter((point) => viewport.contains(point.target as Node))
+      .map((point) => ({ x: point.clientX, y: point.clientY }));
+    (trackpadMode ? trackpadTouch : touch).update(points, phase, event.timeStamp);
   }, { passive: false });
 }
-window.addEventListener("blur", () => touch.cancel());
+window.addEventListener("blur", cancelTouch);
 canvas.addEventListener(
   "wheel",
   (event) => {
@@ -957,6 +1119,20 @@ keyboardPanel.addEventListener("click", (event) => {
     press: true, control_key: controlKeys[key], mode: KeyboardMode.Legacy,
   } }));
 });
+shortcutButtons.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-shortcut]");
+  const shortcut = activeShortcuts(peerInfo?.platform ?? "", preferences.shortcuts)
+    .find((item) => item.id === button?.dataset.shortcut);
+  if (!shortcut || !canControl()) return;
+  send(Message.create({ key_event: shortcutKeyEvent(shortcut) }));
+  canvas.focus({ preventScroll: true });
+});
+shortcutChoices.addEventListener("change", () => {
+  preferences.shortcuts = [...shortcutChoices.querySelectorAll<HTMLInputElement>("input:checked")]
+    .map((choice) => choice.value);
+  rememberPreferences();
+  renderShortcutButtons();
+});
 sendTextButton.addEventListener("click", () => {
   sendText(textInput.value);
   textInput.value = "";
@@ -971,18 +1147,32 @@ textInput.addEventListener("keydown", (event) => {
 });
 function requestDisplay(display: number): void {
   if (!authenticated || socket?.readyState !== WebSocket.OPEN || !peerInfo?.displays[display]) return;
-  touch.cancel();
+  cancelTouch();
   displaySelect.value = String(display);
   send(Message.create({ misc: { switch_display: { display } } }));
 }
-displaySelect.addEventListener("change", () => requestDisplay(Number(displaySelect.value)));
+displaySelect.addEventListener("change", () => {
+  const index = Number(displaySelect.value);
+  const display = peerInfo?.displays[index];
+  if (!display || !authenticated) return;
+  const { name, x, y } = display;
+  preferences.display = { name, x, y };
+  rememberPreferences();
+  requestDisplay(index);
+});
 
 function sendQuality(): void {
   if (!authenticated || socket?.readyState !== WebSocket.OPEN) return;
   const quality = Number(qualitySelect.value) as ImageQuality;
   send(Message.create({ misc: { option: { image_quality: quality } } }));
 }
-qualitySelect.addEventListener("change", sendQuality);
+qualitySelect.addEventListener("change", () => {
+  const quality = Number(qualitySelect.value);
+  if (quality !== ImageQuality.Low && quality !== ImageQuality.Balanced && quality !== ImageQuality.Best) return;
+  preferences.quality = quality;
+  rememberPreferences();
+  sendQuality();
+});
 void fetch("/api/info", { cache: "no-store", credentials: "same-origin" })
   .then(async (response) => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -995,6 +1185,7 @@ void fetch("/api/info", { cache: "no-store", credentials: "same-origin" })
     }
     const viewOnly = serverInfo.permission_profile === "view-only";
     keyboardButton.hidden = viewOnly;
+    trackpadButton.hidden = viewOnly || navigator.maxTouchPoints === 0;
     canvas.dataset.viewOnly = viewOnly ? "true" : "false";
     connectButton.disabled = false;
     setStatus(serverInfo.secure ? t("httpsEnabled") : t("insecureHttp"), !serverInfo.secure);

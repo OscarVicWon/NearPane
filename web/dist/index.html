@@ -30,9 +30,10 @@
     <section id="viewer-panel" hidden>
       <div class="toolbar">
         <span id="viewer-status" data-i18n="connected">已连接</span>
-        <span id="connection-stats" class="stats"></span>
+        <button id="connection-stats" class="stats" type="button" aria-controls="connection-details" aria-expanded="false" data-i18n-aria-label="connectionDetails">FPS</button>
         <select id="display" aria-label="显示器" data-i18n-aria-label="display" hidden></select>
         <button id="native-size" type="button" aria-pressed="false" data-i18n="nativeSize">原像素</button>
+        <button id="trackpad" type="button" aria-pressed="false" data-i18n="trackpad" hidden>触控板</button>
         <select id="quality" aria-label="画质" data-i18n-aria-label="quality">
           <option value="2" data-i18n="smooth">流畅</option>
           <option value="3" data-i18n="balanced" selected>均衡</option>
@@ -42,24 +43,41 @@
         <button id="fullscreen" type="button" data-i18n="fullscreen">全屏</button>
         <button id="disconnect" type="button" data-i18n="disconnect">断开</button>
       </div>
-      <div id="keyboard-panel" hidden>
-        <div class="text-entry">
-          <input id="text-input" aria-label="发送文字" data-i18n-aria-label="sendText" data-i18n-placeholder="textPlaceholder" placeholder="输入文字或使用输入法" maxlength="1000" enterkeyhint="send" autocomplete="off">
-          <button id="send-text" type="button" data-i18n="send">发送</button>
-        </div>
-        <div class="keys" role="group" aria-label="快捷键" data-i18n-aria-label="keys">
-          <button type="button" data-key="Escape">Esc</button>
-          <button type="button" data-key="Tab">Tab</button>
-          <button type="button" data-key="Backspace">⌫</button>
-          <button type="button" data-key="Enter">↵</button>
-          <button type="button" data-key="ArrowLeft" aria-label="Left">←</button>
-          <button type="button" data-key="ArrowUp" aria-label="Up">↑</button>
-          <button type="button" data-key="ArrowDown" aria-label="Down">↓</button>
-          <button type="button" data-key="ArrowRight" aria-label="Right">→</button>
+      <div id="viewer-options">
+        <dl id="connection-details" hidden>
+          <div><dt data-i18n="roundTrip">往返延迟</dt><dd id="latency">—</dd></div>
+          <div><dt data-i18n="receivedBitrate">视频接收码率</dt><dd id="bitrate">—</dd></div>
+          <div><dt data-i18n="targetBitrate">目标码率</dt><dd id="target-bitrate">—</dd></div>
+          <div><dt data-i18n="droppedFrames">解码丢帧</dt><dd id="dropped-frames">0</dd></div>
+        </dl>
+        <div id="keyboard-panel" hidden>
+          <div class="text-entry">
+            <input id="text-input" aria-label="发送文字" data-i18n-aria-label="sendText" data-i18n-placeholder="textPlaceholder" placeholder="输入文字或使用输入法" maxlength="1000" enterkeyhint="send" autocomplete="off">
+            <button id="send-text" type="button" data-i18n="send">发送</button>
+          </div>
+          <div class="keys" role="group" aria-label="快捷键" data-i18n-aria-label="keys">
+            <button type="button" data-key="Escape">Esc</button>
+            <button type="button" data-key="Tab">Tab</button>
+            <button type="button" data-key="Backspace">⌫</button>
+            <button type="button" data-key="Enter">↵</button>
+            <button type="button" data-key="ArrowLeft" aria-label="Left">←</button>
+            <button type="button" data-key="ArrowUp" aria-label="Up">↑</button>
+            <button type="button" data-key="ArrowDown" aria-label="Down">↓</button>
+            <button type="button" data-key="ArrowRight" aria-label="Right">→</button>
+          </div>
+          <div class="shortcut-options">
+            <div id="shortcut-buttons" class="keys" role="group" data-i18n-aria-label="combinationKeys"></div>
+            <details>
+              <summary data-i18n="editShortcuts">编辑组合键</summary>
+              <div id="shortcut-choices" class="shortcut-choices"></div>
+            </details>
+          </div>
         </div>
       </div>
       <div id="screen-viewport">
         <canvas id="screen" tabindex="0" aria-label="远程桌面" data-i18n-aria-label="screen"></canvas>
+        <span id="trackpad-pointer" aria-hidden="true" hidden></span>
+        <p id="trackpad-help" data-i18n="trackpadHelp" hidden>轻点单击，连点后按住拖动</p>
         <p id="native-size-help" data-i18n="nativeSizeHelp" hidden>双指拖动查看画面</p>
       </div>
     </section>
